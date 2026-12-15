@@ -43,7 +43,7 @@ export const FOUNDATION_LAYERS = Object.freeze([
   UI_LAYER
 ]);
 
-const DEFAULT_CHAMBER_INTERACTABLES = Object.freeze([
+export const DEFAULT_CHAMBER_INTERACTABLES = Object.freeze([
   Object.freeze({
     id: 'chamber-turbine-core',
     type: 'machinery',
@@ -89,7 +89,7 @@ const DEFAULT_CHAMBER_INTERACTABLES = Object.freeze([
   })
 ]);
 
-const DEFAULT_DEMO_VESSELS = Object.freeze([
+export const DEFAULT_DEMO_VESSELS = Object.freeze([
   Object.freeze({
     id: 'demo-vessel-west',
     name: 'West Basin Vessel',
@@ -98,7 +98,7 @@ const DEFAULT_DEMO_VESSELS = Object.freeze([
     width: 56,
     height: 76,
     currentLevel: 35,
-    targetLevel: 65,
+    targetLevel: 50,
     enabled: true
   }),
   Object.freeze({
@@ -109,7 +109,7 @@ const DEFAULT_DEMO_VESSELS = Object.freeze([
     width: 56,
     height: 76,
     currentLevel: 65,
-    targetLevel: 65,
+    targetLevel: 50,
     enabled: true
   }),
   Object.freeze({
@@ -125,7 +125,7 @@ const DEFAULT_DEMO_VESSELS = Object.freeze([
   })
 ]);
 
-const DEFAULT_DEMO_SIPHONS = Object.freeze([
+export const DEFAULT_DEMO_SIPHONS = Object.freeze([
   Object.freeze({
     id: 'demo-siphon-east-west',
     name: 'Upper Equalizer Siphon',
@@ -146,7 +146,7 @@ const DEFAULT_DEMO_SIPHONS = Object.freeze([
   })
 ]);
 
-const DEFAULT_DEMO_GATES = Object.freeze([
+export const DEFAULT_DEMO_GATES = Object.freeze([
   Object.freeze({
     id: 'demo-gate-upper',
     name: 'Upper Equalizer Gate',
@@ -154,7 +154,7 @@ const DEFAULT_DEMO_GATES = Object.freeze([
     y: 140,
     orientation: 'horizontal',
     siphonIds: Object.freeze(['demo-siphon-east-west']),
-    open: true,
+    open: false,
     enabled: true
   }),
   Object.freeze({
@@ -169,7 +169,7 @@ const DEFAULT_DEMO_GATES = Object.freeze([
   })
 ]);
 
-const DEFAULT_DEMO_PUZZLE = Object.freeze({
+export const DEFAULT_DEMO_PUZZLE = Object.freeze({
   id: 'demo-chamber-puzzle',
   name: 'Chamber Calibration',
   description: 'Charge the flywheel, equalize the upper basins, and inspect the turbine.',
@@ -186,8 +186,12 @@ const DEFAULT_DEMO_PUZZLE = Object.freeze({
       title: 'Equalize Upper Basins',
       sticky: false,
       required: true,
+      dependsOn: Object.freeze(['charge-flywheel']),
+      conditionMode: 'all',
       conditions: Object.freeze([
-        Object.freeze({ type: 'vesselLevel', vesselId: 'demo-vessel-west', minLevel: 48 })
+        Object.freeze({ type: 'gateState', gateId: 'demo-gate-upper', open: true }),
+        Object.freeze({ type: 'vesselSynchronized', vesselId: 'demo-vessel-west' }),
+        Object.freeze({ type: 'vesselSynchronized', vesselId: 'demo-vessel-east' })
       ])
     }),
     Object.freeze({

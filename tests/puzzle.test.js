@@ -22,6 +22,13 @@ import {
   createWaterVesselSystem
 } from '../src/systems/index.js';
 import { createCanvasRenderer, createObjectiveHudLayer } from '../src/ui/index.js';
+import {
+  DEFAULT_CHAMBER_INTERACTABLES,
+  DEFAULT_DEMO_GATES,
+  DEFAULT_DEMO_PUZZLE,
+  DEFAULT_DEMO_SIPHONS,
+  DEFAULT_DEMO_VESSELS
+} from '../src/main.js';
 
 function createMockCanvas(width = 960, height = 540) {
   const texts = [];
@@ -483,6 +490,145 @@ test('ObjectiveHudLayer renders checklist, progress count, solved badge, and hid
   puzzleSystem.clearPuzzle();
   renderer.render(game.getState(), 0);
   assert.equal(texts.length, 0);
+
+  game.destroy();
+});
+
+test('Default demo puzzle starts with upper gate closed, targets at 50, and blocks idle/unopened completion', () => {
+  const { game, input, waterVessels, siphonSystem, gateSystem, puzzleSystem } =
+    createPuzzleHarness({
+      interactables: DEFAULT_CHAMBER_INTERACTABLES,
+      vessels: DEFAULT_DEMO_VESSELS,
+      siphons: DEFAULT_DEMO_SIPHONS,
+      gates: DEFAULT_DEMO_GATES,
+      puzzle: DEFAULT_DEMO_PUZZLE
+    });
+
+  // 1-2. Upper gate starts closed (disabling its siphon) and both upper vessel targets equal 50.
+  assert.equal(gateSystem.get('demo-gate-upper').isOpen(), false);
+  assert.equal(siphonSystem.get('demo-siphon-east-west').isEnabled(), false);
+  assert.equal(waterVessels.get('demo-vessel-west').getTargetLevel(), 50);
+  assert.equal(waterVessels.get('demo-vessel-east').getTargetLevel(), 50);
+  assert.equal(waterVessels.get('demo-vessel-west').getLevel(), 35);
+  assert.equal(waterVessels.get('demo-vessel-east').getLevel(), 65);
+
+  // Initial sequence state: flywheel active, equalization & turbine locked.
+  assert.equal(puzzleSystem.getObjective('charge-flywheel').status, OBJECTIVE_STATUS.ACTIVE);
+  assert.equal(puzzleSystem.getObjective('equalize-upper-basin').status, OBJECTIVE_STATUS.LOCKED);
+  assert.equal(puzzleSystem.getObjective('inspect-turbine').status, OBJECTIVE_STATUS.LOCKED);
+
+  // 4. Idle simulation cannot transfer water or complete objectives.
+  for (let i = 0; i < 10; i += 1) {
+    game.step(1.0);
+  }
+  assert.equal(waterVessels.get('demo-vessel-west').getLevel(), 35);
+  assert.equal(waterVessels.get('demo-vessel-east').getLevel(), 65);
+  assert.equal(puzzleSystem.isObjectiveCompleted('charge-flywheel'), false);
+  assert.equal(puzzleSystem.isObjectiveCompleted('equalize-upper-basin'), false);
+
+  // Charge flywheel to >= 25% -> unlocks upper-basin objective; turbine stays locked.
+  input.handleKeyDown('Space', false);
+  game.step(1.5); // +30 energy
+  input.handleKeyUp('Space');
+  assert.equal(puzzleSystem.isObjectiveCompleted('charge-flywheel'), true);
+  assert.equal(puzzleSystem.getObjective('equalize-upper-basin').status, OBJECTIVE_STATUS.ACTIVE);
+  assert.equal(puzzleSystem.getObjective('inspect-turbine').status, OBJECTIVE_STATUS.LOCKED);
+
+  // 5. Closed upper gate prevents equalization completion even if water levels match target.
+  waterVessels.setLevel('demo-vessel-west', 50);
+  waterVessels.setLevel('demo-vessel-east', 50);
+  game.step(0.5);
+  assert.equal(gateSystem.get('demo-gate-upper').isOpen(), false);
+  assert.equal(puzzleSystem.isObjectiveCompleted('equalize-upper-basin'), false);
+
+  // 3. Equalization requires BOTH upper vessels to be synchronized, not just west.
+  waterVessels.setLevel('demo-vessel-west', 50);
+  waterVessels.setLevel('demo-vessel-east', 65);
+  gateSystem.open('demo-gate-upper');
+  game.step(0.016);
+  assert.equal(waterVessels.get('demo-vessel-west').isSynchronized(), true);
+  assert.equal(waterVessels.get('demo-vessel-east').isSynchronized(), false);
+  assert.equal(puzzleSystem.isObjectiveCompleted('equalize-upper-basin'), false);
+  assert.equal(puzzleSystem.getObjective('inspect-turbine').status, OBJECTIVE_STATUS.LOCKED);
+
+  game.destroy();
+});
+
+test('Default demo puzzle completes end-to-end via flywheel, manual gate opening, conservative water sync, and turbine inspection', () => {
+  const { game, input, player, waterVessels, siphonSystem, gateSystem, puzzleSystem } =
+    createPuzzleHarness({
+      interactables: DEFAULT_CHAMBER_INTERACTABLES,
+      vessels: DEFAULT_DEMO_VESSELS,
+      siphons: DEFAULT_DEMO_SIPHONS,
+      gates: DEFAULT_DEMO_GATES,
+      puzzle: DEFAULT_DEMO_PUZZLE
+    });
+
+  // 10. Turbine inspection stays locked and ignores early E presses near turbine core.
+  player.setPosition(480, 326);
+  game.step(0.05);
+  input.handleKeyDown('KeyE', false);
+  game.step(0.05);
+  input.handleKeyUp('KeyE');
+  game.step(0.25);
+  assert.equal(puzzleSystem.getObjective('inspect-turbine').status, OBJECTIVE_STATUS.LOCKED);
+
+  // Step 1: Charge flywheel to >= 25% using Space.
+  input.handleKeyDown('Space', false);
+  game.step(1.5);
+  input.handleKeyUp('Space');
+  assert.equal(puzzleSystem.isObjectiveCompleted('charge-flywheel'), true);
+  assert.equal(puzzleSystem.getObjective('equalize-upper-basin').status, OBJECTIVE_STATUS.ACTIVE);
+  assert.equal(puzzleSystem.getObjective('inspect-turbine').status, OBJECTIVE_STATUS.LOCKED);
+
+  // Step 2: Move near Upper Equalizer Gate (480, 140) and manually press E to open it.
+  player.setPosition(480, 170);
+  game.step(0.05);
+  input.handleKeyDown('KeyE', false);
+  game.step(0.05);
+  input.handleKeyUp('KeyE');
+  game.step(0.25);
+
+  assert.equal(gateSystem.get('demo-gate-upper').isOpen(), true);
+  assert.equal(siphonSystem.get('demo-siphon-east-west').isEnabled(), true);
+
+  // Step 3: Simulate siphon transfer in deterministic steps; verify water conservation.
+  const initialTotalWater =
+    waterVessels.get('demo-vessel-west').getLevel() +
+    waterVessels.get('demo-vessel-east').getLevel();
+
+  // After 1s of transfer, west < 47 so neither vessel is within sync tolerance yet.
+  game.step(1.0);
+  const midWest = waterVessels.get('demo-vessel-west').getLevel();
+  const midEast = waterVessels.get('demo-vessel-east').getLevel();
+  assert.ok(midWest > 35 && midWest < 47);
+  assert.ok(Math.abs(midWest + midEast - initialTotalWater) < 1e-6);
+  assert.equal(puzzleSystem.isObjectiveCompleted('equalize-upper-basin'), false);
+  assert.equal(puzzleSystem.getObjective('inspect-turbine').status, OBJECTIVE_STATUS.LOCKED);
+
+  // Continue deterministic simulation until both vessels enter sync tolerance (50 +/- 3).
+  for (let i = 0; i < 10; i += 1) {
+    game.step(0.5);
+    const totalNow =
+      waterVessels.get('demo-vessel-west').getLevel() +
+      waterVessels.get('demo-vessel-east').getLevel();
+    assert.ok(Math.abs(totalNow - initialTotalWater) < 1e-6);
+  }
+
+  assert.equal(waterVessels.get('demo-vessel-west').isSynchronized(), true);
+  assert.equal(waterVessels.get('demo-vessel-east').isSynchronized(), true);
+  assert.equal(puzzleSystem.isObjectiveCompleted('equalize-upper-basin'), true);
+  assert.equal(puzzleSystem.getObjective('inspect-turbine').status, OBJECTIVE_STATUS.ACTIVE);
+  assert.equal(puzzleSystem.isCompleted(), false);
+
+  // Step 4: Move near Clepsydra Turbine Core and press E to complete the puzzle.
+  player.setPosition(480, 326);
+  game.step(0.05);
+  input.handleKeyDown('KeyE', false);
+  game.step(0.05);
+  input.handleKeyUp('KeyE');
+  assert.equal(puzzleSystem.isObjectiveCompleted('inspect-turbine'), true);
+  assert.equal(puzzleSystem.isCompleted(), true);
 
   game.destroy();
 });
