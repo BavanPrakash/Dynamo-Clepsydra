@@ -37,7 +37,8 @@ export function createGame({
   renderer = null,
   scheduler,
   loop,
-  onRestart = null
+  onRestart = null,
+  onPausedInput = null
 } = {}) {
   validateSystems(systems);
 
@@ -91,6 +92,9 @@ export function createGame({
         return 'resumed';
       }
     }
+    if (state.getMode() === GAME_MODES.PAUSED && typeof onPausedInput === 'function') {
+      return onPausedInput(context, { resume, restart });
+    }
     return null;
   }
 
@@ -102,7 +106,12 @@ export function createGame({
 
     const lifecycleAction = handleLifecycleInput();
 
-    if (lifecycleAction !== 'restarted' && state.getMode() === GAME_MODES.RUNNING) {
+    if (
+      lifecycleAction !== 'restarted' &&
+      lifecycleAction !== 'ui-resumed' &&
+      lifecycleAction !== 'ui-restarted' &&
+      state.getMode() === GAME_MODES.RUNNING
+    ) {
       state.advanceTime(dt);
       for (const system of registeredSystems) {
         system.update?.(dt, context);
@@ -154,6 +163,9 @@ export function createGame({
 
     state.setMode(GAME_MODES.PAUSED);
     input.reset();
+    if (typeof onPausedInput === 'function') {
+      onPausedInput(context, { resume, restart });
+    }
     events.emit('game:paused', { mode: state.getMode() });
     render(0);
     return true;

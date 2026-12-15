@@ -29,6 +29,8 @@ import {
   createInteractionHighlightLayer,
   createInteractionPromptLayer,
   createObjectiveHudLayer,
+  createPauseMenuController,
+  createPauseOverlayLayer,
   createPlayerLayer,
   createRenderPipeline,
   createSiphonLayer,
@@ -298,7 +300,9 @@ export function bootstrapGame({
   siphonLayerOptions = {},
   gateLayerOptions = {},
   puzzleOptions = {},
-  objectiveHudOptions = {}
+  objectiveHudOptions = {},
+  includePauseOverlay = true,
+  pauseOverlayOptions = {}
 } = {}) {
   if (!doc || !win) {
     return null;
@@ -449,6 +453,14 @@ export function bootstrapGame({
     });
   }
 
+  const pauseMenu = includePauseOverlay ? createPauseMenuController({ config: GAME_CONFIG }) : null;
+  if (includePauseOverlay && !pipeline.hasLayer('ui-pause-overlay')) {
+    pipeline.register('ui', createPauseOverlayLayer(pauseOverlayOptions), {
+      id: 'ui-pause-overlay',
+      order: 50
+    });
+  }
+
   const renderer = createCanvasRenderer(canvas, {
     config: GAME_CONFIG,
     camera,
@@ -516,7 +528,7 @@ export function bootstrapGame({
     energyManager,
     interaction,
     puzzle: puzzleSystem,
-    extraSystems
+    extraSystems: pauseMenu ? [pauseMenu, ...extraSystems] : extraSystems
   });
 
   const game = createGame({
@@ -526,7 +538,8 @@ export function bootstrapGame({
     input,
     systems: engineSystems,
     renderer,
-    onRestart
+    onRestart,
+    onPausedInput: pauseMenu ? pauseMenu.handlePausedInput : null
   });
 
   const onResize = () => {

@@ -26,5 +26,11 @@ export {
   createSiphonLayer,
   createGateLayer,
   createObjectiveHudLayer,
+  PAUSE_BUTTON_IDS,
+  PAUSE_CONTROL_HINTS,
+  createPauseMenuController,
+  createPauseOverlayLayer,
+  getPauseOverlayLayout,
+  hitTestPauseOverlayButton,
   registerIndustrialWorldLayers
 } from './layers/index.js';

@@ -15,6 +15,14 @@ import { createWaterVesselLayer } from './waterVessels.js';
 import { createSiphonLayer } from './siphons.js';
 import { createGateLayer } from './gates.js';
 import { createObjectiveHudLayer } from './objectives.js';
+import {
+  PAUSE_BUTTON_IDS,
+  PAUSE_CONTROL_HINTS,
+  createPauseMenuController,
+  createPauseOverlayLayer,
+  getPauseOverlayLayout,
+  hitTestPauseOverlayButton
+} from './pauseOverlay.js';
 
 export {
   createBackgroundLayer,
@@ -31,7 +39,13 @@ export {
   createWaterVesselLayer,
   createSiphonLayer,
   createGateLayer,
-  createObjectiveHudLayer
+  createObjectiveHudLayer,
+  PAUSE_BUTTON_IDS,
+  PAUSE_CONTROL_HINTS,
+  createPauseMenuController,
+  createPauseOverlayLayer,
+  getPauseOverlayLayout,
+  hitTestPauseOverlayButton
 };
 
 /**
