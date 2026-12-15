@@ -1,0 +1,561 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { GAME_CONFIG, GAME_MODES, createEventBus } from '../src/core/index.js';
+import { createPlayer } from '../src/entities/index.js';
+import {
+  createCameraFollowSystem,
+  createEnergyManager,
+  createFlywheelSystem,
+  createGateSystem,
+  createInteractionSystem,
+  createMovementSystem,
+  createProgressionSystem,
+  createPuzzleSystem,
+  createShadowSystem,
+  createSiphonSystem,
+  createTorqueSystem,
+  createWaterVesselSystem
+} from '../src/systems/index.js';
+import { createLevelLoader, normalizeLevelDefinition } from '../src/levels/index.js';
+import { DEFAULT_WORLD_LAYOUT } from '../src/ui/index.js';
+import {
+  DEFAULT_CHAMBER_INTERACTABLES,
+  DEFAULT_DEMO_GATES,
+  DEFAULT_DEMO_PUZZLE,
+  DEFAULT_DEMO_SIPHONS,
+  DEFAULT_DEMO_VESSELS,
+  bootstrapGame
+} from '../src/main.js';
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k)
+  };
+}
+
+function createFakeDomEnv() {
+  const noop = () => {};
+  const surfaces = [];
+  const fakeCtx = new Proxy(
+    {
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      measureText: () => ({ width: 0 }),
+      createRadialGradient: () => ({ addColorStop: noop }),
+      createLinearGradient: () => ({ addColorStop: noop })
+    },
+    {
+      get(target, prop) {
+        return prop in target ? target[prop] : noop;
+      }
+    }
+  );
+  const fakeDoc = {
+    getElementById: (id) => (id === GAME_CONFIG.canvasId ? fakeCanvas : null),
+    createElement: (tag) => {
+      if (tag !== 'canvas') {
+        return null;
+      }
+      const surf = {
+        width: 0,
+        height: 0,
+        getContext: (t) => (t === '2d' ? fakeCtx : null)
+      };
+      surfaces.push(surf);
+      return surf;
+    }
+  };
+  const fakeCanvas = {
+    width: 960,
+    height: 540,
+    dataset: {},
+    style: {},
+    ownerDocument: fakeDoc,
+    addEventListener: noop,
+    removeEventListener: noop,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 540 }),
+    getContext: (type) => (type === '2d' ? fakeCtx : null)
+  };
+  const fakeWin = {
+    devicePixelRatio: 1,
+    addEventListener: noop,
+    removeEventListener: noop,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: noop
+  };
+
+  return { fakeDoc, fakeWin, surfaces };
+}
+
+function withMockRaf(fn) {
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    return fn();
+  } finally {
+    if (prevRaf === undefined) {
+      delete globalThis.requestAnimationFrame;
+    } else {
+      globalThis.requestAnimationFrame = prevRaf;
+    }
+    if (prevCancelRaf === undefined) {
+      delete globalThis.cancelAnimationFrame;
+    } else {
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  }
+}
+
+function makeLevel2Definition() {
+  return {
+    number: 2,
+    id: 'level-2-silted-siphon',
+    name: 'The Silted Siphon',
+    subtitle: 'Expanded Conduit Vault',
+    worldLayout: {
+      id: 'layout-level-2',
+      worldBounds: { minX: 0, minY: 0, maxX: 1280, maxY: 720 },
+      structures: {
+        platforms: [{ x: 300, y: 260, width: 120, height: 140 }],
+        pillars: [{ id: 'p-center', x: 640, y: 360, size: 40 }]
+      },
+      machinery: {
+        stator: { x: 640, y: 360, radius: 48 },
+        coils: [{ x: 520, y: 300 }]
+      }
+    },
+    player: { spawnX: 180, spawnY: 500, facingX: 1, facingY: 0 },
+    flywheel: { initialEnergy: 35 },
+    torque: { enabled: true, warningThreshold: 55, epicenterX: 640, epicenterY: 360 },
+    shadow: { enabled: false, worldBounds: { minX: 60, minY: 50, maxX: 1220, maxY: 670 } },
+    vessels: [
+      { id: 'l2-north', x: 320, y: 180, currentLevel: 80, targetLevel: 50, enabled: true },
+      { id: 'l2-south', x: 860, y: 180, currentLevel: 20, targetLevel: 50, enabled: true }
+    ],
+    siphons: [
+      { id: 'l2-siphon', sourceId: 'l2-north', destinationId: 'l2-south', flowRate: 12, enabled: true }
+    ],
+    gates: [
+      { id: 'l2-gate', x: 590, y: 180, siphonIds: ['l2-siphon'], open: false, enabled: true }
+    ],
+    interactables: [
+      {
+        id: 'l2-exit',
+        type: 'exit',
+        x: 1120,
+        y: 360,
+        range: 70,
+        name: 'Vault Exit',
+        prompt: 'Inspect Exit',
+        onInteract: () => ({ success: true, message: 'Exit Sealed' })
+      }
+    ],
+    puzzle: {
+      id: 'level-2-puzzle',
+      name: 'Silted Equilibrium',
+      objectives: [
+        {
+          id: 'open-l2-gate',
+          title: 'Open Sluice',
+          conditions: [{ type: 'gateState', gateId: 'l2-gate', open: true }]
+        },
+        {
+          id: 'sync-l2-basins',
+          title: 'Synchronize Basins',
+          dependsOn: ['open-l2-gate'],
+          conditions: [
+            { type: 'vesselSynchronized', vesselId: 'l2-north' },
+            { type: 'vesselSynchronized', vesselId: 'l2-south' }
+          ]
+        }
+      ],
+      failureConditions: [{ type: 'torqueSpikeLimit', value: 2 }]
+    }
+  };
+}
+
+function makeLevel3SameSizeDistinctLayout() {
+  return {
+    number: 3,
+    id: 'level-3-counterweight-vault',
+    name: 'The Counterweight Vault',
+    worldLayout: {
+      id: 'layout-level-3',
+      worldBounds: { minX: 0, minY: 0, maxX: 960, maxY: 540 },
+      structures: {
+        platforms: [{ x: 416, y: 200, width: 128, height: 140 }],
+        pillars: []
+      }
+    },
+    player: { spawnX: 480, spawnY: 420, facingX: 0, facingY: -1 },
+    flywheel: { initialEnergy: 10 },
+    torque: { enabled: false },
+    shadow: { enabled: true },
+    vessels: [{ id: 'l3-core', x: 480, y: 160, currentLevel: 50, targetLevel: 50, enabled: true }],
+    siphons: [],
+    gates: [],
+    interactables: [],
+    puzzle: {
+      id: 'level-3-puzzle',
+      name: 'Counterweight Check',
+      objectives: [
+        {
+          id: 'l3-charge',
+          title: 'Charge Core',
+          conditions: [{ type: 'flywheelEnergy', minEnergy: 40 }]
+        }
+      ]
+    }
+  };
+}
+
+test('normalizeLevelDefinition validates schemas, unknown keys, cross-references, and puzzle definitions before mutation', () => {
+  const valid = normalizeLevelDefinition(makeLevel2Definition());
+  assert.equal(valid.number, 2);
+  assert.equal(valid.worldLayout.id, 'layout-level-2');
+  assert.deepEqual(valid.camera.worldBounds, { minX: 0, minY: 0, maxX: 1280, maxY: 720 });
+  assert.deepEqual(valid.shadow.worldBounds, { minX: 60, minY: 50, maxX: 1220, maxY: 670 });
+  assert.equal(valid.obstacles.length, 2); // 1 pillar + 1 turbine-core derived from worldLayout
+
+  assert.throws(() => normalizeLevelDefinition(null), TypeError);
+  assert.throws(() => normalizeLevelDefinition({ number: 0, id: 'bad' }), RangeError);
+  assert.throws(() => normalizeLevelDefinition({ number: 9, id: 'bad' }), RangeError);
+  assert.throws(() => normalizeLevelDefinition({ number: 1, id: 'bad', unknownField: true }), RangeError);
+  assert.throws(
+    () => normalizeLevelDefinition({ number: 1, id: 'bad', flywheel: { initialEnergy: 999 } }),
+    RangeError
+  );
+  assert.throws(
+    () => normalizeLevelDefinition({ number: 1, id: 'bad', torque: { misspelledKey: 1 } }),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      normalizeLevelDefinition({
+        number: 1,
+        id: 'bad-siphon',
+        vessels: [{ id: 'v1', x: 100, y: 100 }],
+        siphons: [{ id: 's1', sourceId: 'v1', destinationId: 'missing-vessel', flowRate: 5 }]
+      }),
+    /missing destination vessel/
+  );
+  assert.throws(
+    () =>
+      normalizeLevelDefinition({
+        number: 1,
+        id: 'shared-siphon-gates',
+        vessels: [
+          { id: 'v1', x: 100, y: 100 },
+          { id: 'v2', x: 200, y: 100 }
+        ],
+        siphons: [{ id: 's1', sourceId: 'v1', destinationId: 'v2', flowRate: 5 }],
+        gates: [
+          { id: 'g1', x: 150, y: 100, siphonIds: ['s1'] },
+          { id: 'g2', x: 150, y: 160, siphonIds: ['s1'] }
+        ]
+      }),
+    /claimed by multiple gates/
+  );
+  assert.throws(
+    () =>
+      normalizeLevelDefinition({
+        number: 1,
+        id: 'interactable-collision',
+        vessels: [
+          { id: 'v1', x: 100, y: 100 },
+          { id: 'v2', x: 200, y: 100 }
+        ],
+        siphons: [{ id: 's1', sourceId: 'v1', destinationId: 'v2', flowRate: 5 }],
+        gates: [{ id: 'g1', x: 150, y: 100, siphonIds: ['s1'] }],
+        interactables: [{ id: 'gate:g1', x: 150, y: 100 }]
+      }),
+    /conflicts with an explicit interactable/
+  );
+});
+
+test('bootstrapGame preserves original demo as Level 1 and enforces sequential progression across level switches', () => {
+  const { fakeDoc, fakeWin } = createFakeDomEnv();
+  const storage = createMemoryStorage();
+  const level2 = makeLevel2Definition();
+  const level3 = makeLevel3SameSizeDistinctLayout();
+
+  withMockRaf(() => {
+    const instance = bootstrapGame({
+      doc: fakeDoc,
+      win: fakeWin,
+      levels: [level2, level3],
+      progressionOptions: { storage }
+    });
+
+    // Original demo preserved as active Level 1
+    assert.equal(instance.levelLoader.getCurrentLevel().number, 1);
+    assert.deepEqual(instance.worldLayers.getLayout(), DEFAULT_WORLD_LAYOUT);
+    assert.equal(instance.waterVessels.getSnapshot().count, DEFAULT_DEMO_VESSELS.length);
+    assert.equal(instance.siphons.getSnapshot().count, DEFAULT_DEMO_SIPHONS.length);
+    assert.equal(instance.gates.getSnapshot().count, DEFAULT_DEMO_GATES.length);
+    assert.equal(instance.puzzle.getSnapshot().id, DEFAULT_DEMO_PUZZLE.id);
+    assert.equal(instance.torque.isEnabled(), false);
+
+    // Locked Level 2 must reject cleanly without corrupting Level 1
+    assert.throws(() => instance.loadLevel(2), RangeError);
+    assert.equal(instance.progression.getSnapshot().currentLevel, 1);
+    assert.equal(instance.waterVessels.getSnapshot().count, DEFAULT_DEMO_VESSELS.length);
+    assert.equal(instance.puzzle.getSnapshot().id, DEFAULT_DEMO_PUZZLE.id);
+
+    // Complete Level 1 genuinely -> unlocks Level 2, keeps Level 3 locked
+    instance.input.handleKeyDown('Space', false);
+    instance.game.step(1.5); // charges flywheel >= 25%
+    instance.input.handleKeyUp('Space');
+    instance.gates.open('demo-gate-upper');
+    instance.game.step(12.0); // upper basins equalize
+    instance.interaction.interactWith('chamber-turbine-core');
+    assert.equal(instance.puzzle.isCompleted(), true);
+    assert.equal(instance.progression.getSnapshot().unlockedLevel, 2);
+
+    // Locked Level 3 still cannot be skipped to
+    assert.throws(() => instance.loadLevel(3), RangeError);
+
+    // Load Level 2 directly from Level 1 terminal completion state -> switches cleanly & resumes RUNNING
+    const loaded2 = instance.loadLevel(2);
+    assert.equal(loaded2.number, 2);
+    assert.equal(instance.game.getState().mode, GAME_MODES.RUNNING);
+    assert.equal(instance.progression.getSnapshot().currentLevel, 2);
+    assert.deepEqual(instance.player.getPosition(), { x: 180, y: 500 });
+    assert.deepEqual(instance.player.getFacing(), { x: 1, y: 0 });
+    assert.deepEqual(instance.cameraSystem.getWorldBounds(), { minX: 0, minY: 0, maxX: 1280, maxY: 720 });
+    assert.equal(instance.flywheel.getEnergy(), 35);
+    assert.equal(instance.torque.isEnabled(), true);
+    assert.equal(instance.torque.getConfig().warningThreshold, 55);
+    assert.equal(instance.shadow.isEnabled(), false);
+    assert.deepEqual(instance.shadow.getWorldBounds(), { minX: 60, minY: 50, maxX: 1220, maxY: 670 });
+    assert.equal(instance.waterVessels.has('l2-north'), true);
+    assert.equal(instance.waterVessels.has('demo-vessel-west'), false);
+    assert.equal(instance.gates.has('l2-gate'), true);
+    assert.equal(instance.interaction.has('l2-exit'), true);
+    assert.equal(instance.interaction.has('chamber-turbine-core'), false);
+    assert.equal(instance.puzzle.getSnapshot().id, 'level-2-puzzle');
+    assert.equal(instance.puzzle.isCompleted(), false);
+    assert.equal(instance.worldLayers.getLayout().id, 'layout-level-2');
+
+    // Verify rendered surface updated to 1280x720 with no stale Level 1 floor cache
+    assert.equal(instance.renderer.getOrCreateSurface('world:floor', 1280, 720).width, 1280);
+
+    // Complete Level 2 and confirm progression persistence unlocks Level 3
+    instance.gates.open('l2-gate');
+    instance.game.step(12.0);
+    assert.equal(instance.puzzle.isCompleted(), true);
+    assert.equal(instance.progression.getSnapshot().unlockedLevel, 3);
+    assert.deepEqual(instance.progression.getSnapshot().completedLevels, [1, 2]);
+
+    instance.loadLevel(3);
+    assert.equal(instance.worldLayers.getLayout().id, 'layout-level-3');
+    assert.equal(instance.torque.isEnabled(), false);
+    assert.equal(instance.shadow.isEnabled(), true);
+
+    instance.destroy();
+  });
+});
+
+test('Repeated switching preserves EventBus listener counts, world cache coherence, and current level across restarts', () => {
+  const { fakeDoc, fakeWin } = createFakeDomEnv();
+  const storage = createMemoryStorage();
+  storage.setItem(
+    'dynamo-clepsydra:progression',
+    JSON.stringify({ version: 1, unlockedLevel: 3, completedLevels: [1, 2] })
+  );
+
+  withMockRaf(() => {
+    const instance = bootstrapGame({
+      doc: fakeDoc,
+      win: fakeWin,
+      levels: [makeLevel2Definition(), makeLevel3SameSizeDistinctLayout()],
+      progressionOptions: { storage }
+    });
+
+    const baselineCounts = {
+      flywheelReset: instance.events.listenerCount('flywheel:reset'),
+      siphonReset: instance.events.listenerCount('siphon:reset'),
+      puzzleCompleted: instance.events.listenerCount('puzzle:completed'),
+      vesselChanged: instance.events.listenerCount('vessel:levelChanged'),
+      torqueWarning: instance.events.listenerCount('torque:warningStarted'),
+      torqueDisabled: instance.events.listenerCount('torque:disabled')
+    };
+
+    for (let i = 0; i < 8; i += 1) {
+      const targetNum = (i % 3) + 1;
+      instance.loadLevel(targetNum);
+      instance.game.step(0.05);
+    }
+
+    // Load Level 2, charge & move away from spawn, then restart via game.restart()
+    instance.loadLevel(2);
+    assert.equal(instance.progression.getSnapshot().currentLevel, 2);
+    instance.player.setPosition(250, 480);
+    instance.input.handleKeyDown('Space', false);
+    instance.game.step(0.5);
+    instance.input.handleKeyUp('Space');
+    assert.ok(instance.flywheel.getEnergy() > 35);
+
+    instance.restart();
+
+    // Restart stays on Level 2, keeps progression intact, and restores Level 2 initial config
+    assert.equal(instance.progression.getSnapshot().currentLevel, 2);
+    assert.deepEqual(instance.progression.getSnapshot().completedLevels, [1, 2]);
+    assert.deepEqual(instance.player.getPosition(), { x: 180, y: 500 });
+    assert.equal(instance.flywheel.getEnergy(), 35);
+    assert.equal(instance.torque.isEnabled(), true);
+    assert.equal(instance.waterVessels.has('l2-north'), true);
+    assert.equal(instance.puzzle.getSnapshot().id, 'level-2-puzzle');
+
+    assert.equal(instance.events.listenerCount('flywheel:reset'), baselineCounts.flywheelReset);
+    assert.equal(instance.events.listenerCount('siphon:reset'), baselineCounts.siphonReset);
+    assert.equal(instance.events.listenerCount('puzzle:completed'), baselineCounts.puzzleCompleted);
+    assert.equal(instance.events.listenerCount('vessel:levelChanged'), baselineCounts.vesselChanged);
+    assert.equal(instance.events.listenerCount('torque:warningStarted'), baselineCounts.torqueWarning);
+    assert.equal(instance.events.listenerCount('torque:disabled'), baselineCounts.torqueDisabled);
+
+    instance.destroy();
+  });
+});
+
+test('LevelLoader rolls back cleanly to previous active level when mid-load registration fails partially', () => {
+  const events = createEventBus();
+  const player = createPlayer(GAME_CONFIG.player);
+  const movement = createMovementSystem({ player });
+  const flywheel = createFlywheelSystem({ events });
+  const energyManager = createEnergyManager({ flywheel, events });
+  const waterVessels = createWaterVesselSystem({ events });
+  const siphons = createSiphonSystem({ waterVessels, events });
+  const realInteraction = createInteractionSystem({ player });
+  const gates = createGateSystem({ siphons, interaction: realInteraction, player, events });
+  const torque = createTorqueSystem({ flywheel, energyManager, player, events });
+  const shadow = createShadowSystem({ player, events });
+  const puzzle = createPuzzleSystem({
+    systems: {
+      player,
+      interaction: realInteraction,
+      flywheel,
+      energyManager,
+      waterVessels,
+      siphons,
+      gates,
+      torque,
+      shadow
+    },
+    events
+  });
+  const progression = createProgressionSystem({
+    events,
+    storage: createMemoryStorage()
+  });
+
+  // Unlock Level 2 in progression
+  progression.completeCurrentLevel();
+
+  let failNextLoad = false;
+  const wrappedInteraction = {
+    ...realInteraction,
+    loadMany(entries, opts) {
+      if (failNextLoad) {
+        failNextLoad = false;
+        // Simulate partial mutation failing once after earlier systems already registered Level 2
+        throw new Error('Injected interaction loadMany failure');
+      }
+      return realInteraction.loadMany(entries, opts);
+    }
+  };
+
+  let activeLayout = DEFAULT_WORLD_LAYOUT;
+  const cameraFollow = createCameraFollowSystem({
+    camera: {
+      setBounds() {},
+      setPosition() {},
+      update() {},
+      resetShake() {},
+      getState: () => ({ x: 480, y: 270 })
+    },
+    target: player
+  });
+
+  const level1 = {
+    number: 1,
+    id: 'level-1-safe',
+    name: 'Safe Level 1',
+    flywheel: { initialEnergy: 15 },
+    vessels: DEFAULT_DEMO_VESSELS,
+    siphons: DEFAULT_DEMO_SIPHONS,
+    gates: DEFAULT_DEMO_GATES,
+    interactables: DEFAULT_CHAMBER_INTERACTABLES,
+    puzzle: DEFAULT_DEMO_PUZZLE
+  };
+  const level2 = makeLevel2Definition();
+
+  const loader = createLevelLoader({
+    levels: [level1, level2],
+    initialLevelNumber: 1,
+    events,
+    progression,
+    player,
+    movement,
+    cameraSystem: cameraFollow,
+    flywheel,
+    energyManager,
+    waterVessels,
+    siphons,
+    gates,
+    interaction: wrappedInteraction,
+    torque,
+    shadow,
+    puzzle,
+    setWorldLayout: (layout) => {
+      activeLayout = layout;
+      return layout;
+    }
+  });
+
+  // Initial load of Level 1 succeeds
+  loader.loadLevel(1);
+  assert.equal(waterVessels.has('demo-vessel-west'), true);
+  assert.equal(flywheel.getInitialEnergy(), 15);
+  assert.equal(puzzle.getSnapshot().id, DEFAULT_DEMO_PUZZLE.id);
+
+  const failures = [];
+  events.on('level:loadFailed', (payload) => failures.push(payload));
+
+  // Force partial failure halfway through loading Level 2 (after vessels/siphons/gates already loaded)
+  failNextLoad = true;
+  assert.throws(() => loader.loadLevel(2), /Injected interaction loadMany failure/);
+
+  // Rollback restored Level 1 entities, configs, layout, and progression state completely
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].rolledBack, true);
+  assert.equal(loader.getCurrentLevel().number, 1);
+  assert.equal(progression.getSnapshot().currentLevel, 1);
+  assert.equal(waterVessels.has('demo-vessel-west'), true);
+  assert.equal(waterVessels.has('l2-north'), false);
+  assert.equal(siphons.has('demo-siphon-east-west'), true);
+  assert.equal(siphons.has('l2-siphon'), false);
+  assert.equal(gates.has('demo-gate-upper'), true);
+  assert.equal(gates.has('l2-gate'), false);
+  assert.equal(realInteraction.has('chamber-turbine-core'), true);
+  assert.equal(realInteraction.has('l2-exit'), false);
+  assert.equal(flywheel.getInitialEnergy(), 15);
+  assert.equal(torque.isEnabled(), false);
+  assert.equal(shadow.isEnabled(), true);
+  assert.equal(puzzle.getSnapshot().id, DEFAULT_DEMO_PUZZLE.id);
+  assert.equal(activeLayout.id, DEFAULT_WORLD_LAYOUT.id);
+});

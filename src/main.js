@@ -11,7 +11,7 @@ import {
   createProgressionStorage
 } from './core/index.js';
 import { ENTITIES_LAYER, createPlayer } from './entities/index.js';
-import { LEVELS_LAYER } from './levels/index.js';
+import { LEVELS_LAYER, createLevelLoader } from './levels/index.js';
 import {
   SYSTEMS_LAYER,
   createCameraFollowSystem,
@@ -29,6 +29,7 @@ import {
   createWaterVesselSystem
 } from './systems/index.js';
 import {
+  DEFAULT_WORLD_LAYOUT,
   UI_LAYER,
   createAudioHudLayer,
   createCanvasRenderer,
@@ -301,6 +302,7 @@ export function bootstrapGame({
   puzzle = DEFAULT_DEMO_PUZZLE,
   includeWorldLayers = true,
   worldLayout = undefined,
+  levels = undefined,
   includePlayer = true,
   includeInteraction = true,
   includeFlywheel = true,
@@ -751,6 +753,88 @@ export function bootstrapGame({
     onTerminalInput: terminalOverlays ? terminalOverlays.handleTerminalInput : null
   });
 
+  const setWorldLayout = (nextLayout) => {
+    if (!worldLayers) {
+      return null;
+    }
+    const updated = worldLayers.setLayout(nextLayout);
+    for (let i = 0; i < worldLayers.cacheKeys.length; i += 1) {
+      renderer.invalidateSurface(worldLayers.cacheKeys[i]);
+    }
+    gateLayer?.reset?.();
+    interactionPromptLayer?.reset?.();
+    torqueEffectsLayer?.reset?.();
+    return updated;
+  };
+
+  const resetControllers = (ctx) => {
+    const list = [...controllerResetList, ...extraSystems];
+    for (let i = 0; i < list.length; i += 1) {
+      list[i]?.reset?.(ctx);
+    }
+  };
+
+  const defaultBootstrapLevel = {
+    number: 1,
+    id: 'level-1-demo-chamber',
+    name: 'The Silent Reservoir',
+    subtitle: 'Chamber Calibration',
+    worldLayout: worldLayout ?? DEFAULT_WORLD_LAYOUT,
+    obstacles: GAME_CONFIG.world.obstacles,
+    player: {
+      spawnX: player ? player.getSpawn().x : GAME_CONFIG.player.spawnX,
+      spawnY: player ? player.getSpawn().y : GAME_CONFIG.player.spawnY,
+      facingX: player ? player.getSpawn().facingX : 0,
+      facingY: player ? player.getSpawn().facingY : -1
+    },
+    camera: {
+      worldBounds: cameraSystem?.getWorldBounds?.() ?? GAME_CONFIG.cameraFollow.worldBounds
+    },
+    flywheel: {
+      initialEnergy: flywheel ? flywheel.getInitialEnergy() : GAME_CONFIG.flywheel.initialEnergy
+    },
+    torque: torqueSystem ? torqueSystem.getConfig() : { enabled: GAME_CONFIG.torque.enabled },
+    shadow: {
+      enabled: shadowSystem ? shadowSystem.isEnabled() : GAME_CONFIG.shadow.enabled,
+      worldBounds: shadowSystem ? shadowSystem.getWorldBounds() : GAME_CONFIG.world.bounds
+    },
+    vessels,
+    siphons,
+    gates,
+    interactables,
+    puzzle
+  };
+
+  const registeredLevelList = Array.isArray(levels)
+    ? levels.some((entry) => entry?.number === 1)
+      ? levels
+      : [defaultBootstrapLevel, ...levels]
+    : [defaultBootstrapLevel];
+
+  const levelLoader = createLevelLoader({
+    levels: registeredLevelList,
+    initialLevelNumber: 1,
+    totalLevels: GAME_CONFIG.totalLevels,
+    game,
+    state,
+    events,
+    progression: progressionSystem,
+    player,
+    movement: movementSystem,
+    cameraSystem,
+    flywheel,
+    energyManager,
+    waterVessels,
+    siphons: siphonSystem,
+    gates: gateSystem,
+    interaction,
+    torque: torqueSystem,
+    shadow: shadowSystem,
+    puzzle: puzzleSystem,
+    setWorldLayout,
+    resetControllers
+  });
+
   const onResize = () => {
     const previousDpr = renderer.getDevicePixelRatio();
     const nextDpr = renderer.resize(win.devicePixelRatio ?? 1);
@@ -786,20 +870,12 @@ export function bootstrapGame({
     pipeline,
     renderer,
     worldLayers,
-    setWorldLayout(nextLayout) {
-      if (!worldLayers) {
-        return null;
-      }
-      const updated = worldLayers.setLayout(nextLayout);
-      for (let i = 0; i < worldLayers.cacheKeys.length; i += 1) {
-        renderer.invalidateSurface(worldLayers.cacheKeys[i]);
-      }
-      gateLayer?.reset?.();
-      interactionPromptLayer?.reset?.();
-      torqueEffectsLayer?.reset?.();
-      return updated;
-    },
+    setWorldLayout,
+    levelLoader,
+    loadLevel: levelLoader.loadLevel,
     player,
+    movement: movementSystem,
+    cameraSystem,
     interaction,
     flywheel,
     energyManager,

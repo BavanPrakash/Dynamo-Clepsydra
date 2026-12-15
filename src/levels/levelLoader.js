@@ -2,6 +2,7 @@ import {
   FLYWHEEL_CONFIG,
   GAME_CONFIG,
   PLAYER_CONFIG,
+  PUZZLE_CONFIG,
   SHADOW_CONFIG,
   TORQUE_CONFIG,
   WORLD_CONFIG
@@ -11,8 +12,35 @@ import { createGate } from '../entities/gate.js';
 import { createInteractable } from '../entities/interactable.js';
 import { createSiphon } from '../entities/siphon.js';
 import { createWaterVessel } from '../entities/waterVessel.js';
-import { normalizePuzzleDefinition, validateTorqueConfig } from '../systems/index.js';
+import { DEFAULT_CONDITION_EVALUATORS, normalizePuzzleDefinition } from '../systems/puzzle.js';
+import { validateTorqueConfig } from '../systems/torque.js';
 import { DEFAULT_WORLD_LAYOUT, normalizeWorldLayout } from '../ui/worldLayout.js';
+
+const LEVEL_KEYS = new Set([
+  'number',
+  'id',
+  'name',
+  'subtitle',
+  'metadata',
+  'worldLayout',
+  'obstacles',
+  'player',
+  'camera',
+  'flywheel',
+  'torque',
+  'shadow',
+  'vessels',
+  'siphons',
+  'gates',
+  'interactables',
+  'puzzle'
+]);
+const PLAYER_KEYS = new Set(['spawnX', 'spawnY', 'facingX', 'facingY']);
+const CAMERA_KEYS = new Set(['worldBounds']);
+const FLYWHEEL_KEYS = new Set(['initialEnergy']);
+const SHADOW_KEYS = new Set(['enabled', 'worldBounds']);
+const BOUNDS_KEYS = new Set(['minX', 'minY', 'maxX', 'maxY']);
+const OBSTACLE_KEYS = new Set(['id', 'x', 'y', 'width', 'height']);
 
 function assertPlainObject(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -62,62 +90,15 @@ function normalizeBounds(bounds, label) {
   });
 }
 
-function freezeSpecCopy(entry) {
-  if (Array.isArray(entry)) {
-    return Object.freeze(entry.map(freezeSpecCopy));
-  }
-  if (entry && typeof entry === 'object') {
-    const out = {};
-    for (const [key, val] of Object.entries(entry)) {
-      out[key] = freezeSpecCopy(val);
-    }
-    return Object.freeze(out);
-  }
-  return entry;
-}
-
-const TOP_LEVEL_KEYS = new Set([
-  'number',
-  'id',
-  'name',
-  'subtitle',
-  'metadata',
-  'worldLayout',
-  'obstacles',
-  'player',
-  'camera',
-  'flywheel',
-  'torque',
-  'shadow',
-  'vessels',
-  'siphons',
-  'gates',
-  'interactables',
-  'puzzle'
-]);
-const BOUNDS_KEYS = new Set(['minX', 'minY', 'maxX', 'maxY']);
-const OBSTACLE_KEYS = new Set(['id', 'x', 'y', 'width', 'height']);
-const PLAYER_KEYS = new Set(['spawnX', 'spawnY', 'x', 'y', 'facingX', 'facingY']);
-const CAMERA_KEYS = new Set(['worldBounds']);
-const FLYWHEEL_KEYS = new Set(['initialEnergy']);
-const SHADOW_KEYS = new Set(['enabled', 'worldBounds']);
-
-/**
- * Derives physical AABB collision obstacles from a normalized WorldLayout's pillars
- * and turbine housing so visuals and collision boundaries remain aligned.
- */
-export function deriveWorldObstacles(worldLayout = DEFAULT_WORLD_LAYOUT) {
-  const layout =
-    worldLayout === DEFAULT_WORLD_LAYOUT ? DEFAULT_WORLD_LAYOUT : normalizeWorldLayout(worldLayout);
-  const obstacles = [];
-
-  const pillars = layout.structures.pillars;
+function deriveObstaclesFromLayout(worldLayout) {
+  const derived = [];
+  const pillars = worldLayout.structures.pillars;
   for (let i = 0; i < pillars.length; i += 1) {
     const p = pillars[i];
     const half = p.size * 0.5;
-    obstacles.push(
+    derived.push(
       Object.freeze({
-        id: p.id,
+        id: p.id ?? `pillar-${i}`,
         x: p.x - half,
         y: p.y - half,
         width: p.size,
@@ -125,52 +106,42 @@ export function deriveWorldObstacles(worldLayout = DEFAULT_WORLD_LAYOUT) {
       })
     );
   }
-
-  const pit = layout.floor.turbinePit;
+  const pit = worldLayout.floor.turbinePit;
   if (pit) {
-    const size = Math.round(pit.radius * (88 / 51));
-    const half = size * 0.5;
-    obstacles.push(
+    const half = pit.radius === 51 ? 44 : Math.max(16, Math.round(pit.radius * 0.86));
+    derived.push(
       Object.freeze({
         id: 'turbine-core',
         x: pit.x - half,
         y: pit.y - half,
-        width: size,
-        height: size
+        width: half * 2,
+        height: half * 2
       })
     );
   }
-
-  return Object.freeze(obstacles);
+  return Object.freeze(derived);
 }
 
-function normalizeObstacles(rawObstacles, worldLayout) {
+function normalizeObstacles(rawObstacles, worldLayout, hasCustomLayout) {
   if (rawObstacles === undefined) {
-    return worldLayout === DEFAULT_WORLD_LAYOUT
-      ? WORLD_CONFIG.obstacles
-      : deriveWorldObstacles(worldLayout);
+    return hasCustomLayout ? deriveObstaclesFromLayout(worldLayout) : WORLD_CONFIG.obstacles;
   }
   if (!Array.isArray(rawObstacles)) {
     throw new TypeError('level.obstacles must be an array.');
   }
-  const seenIds = new Set();
   return Object.freeze(
     rawObstacles.map((obs, idx) => {
       assertPlainObject(obs, `level.obstacles[${idx}]`);
       assertAllowedKeys(obs, OBSTACLE_KEYS, `level.obstacles[${idx}]`);
-      const id = obs.id ?? `obstacle-${idx}`;
-      assertNonEmptyString(id, `level.obstacles[${idx}].id`);
-      if (seenIds.has(id)) {
-        throw new Error(`Duplicate obstacle id: "${id}".`);
-      }
-      seenIds.add(id);
       assertFiniteNumber(obs.x, `level.obstacles[${idx}].x`);
       assertFiniteNumber(obs.y, `level.obstacles[${idx}].y`);
       assertFiniteNumber(obs.width, `level.obstacles[${idx}].width`);
       assertFiniteNumber(obs.height, `level.obstacles[${idx}].height`);
       if (obs.width <= 0 || obs.height <= 0) {
-        throw new RangeError(`level.obstacles[${idx}] width and height must be positive.`);
+        throw new RangeError(`level.obstacles[${idx}] width and height must be > 0.`);
       }
+      const id = obs.id ?? `obstacle-${idx}`;
+      assertNonEmptyString(id, `level.obstacles[${idx}].id`);
       return Object.freeze({
         id,
         x: obs.x,
@@ -182,33 +153,201 @@ function normalizeObstacles(rawObstacles, worldLayout) {
   );
 }
 
-function normalizePlayerSection(rawPlayer = {}) {
+function validateTorqueOptions(rawTorque) {
+  if (rawTorque === undefined) {
+    return Object.freeze({ enabled: TORQUE_CONFIG.enabled });
+  }
+  assertPlainObject(rawTorque, 'level.torque');
+  if (rawTorque.enabled !== undefined && typeof rawTorque.enabled !== 'boolean') {
+    throw new TypeError(`level.torque.enabled must be a boolean, received ${rawTorque.enabled}.`);
+  }
+  const validated = validateTorqueConfig({ ...TORQUE_CONFIG, ...rawTorque });
+  return Object.freeze({ ...rawTorque, enabled: validated.enabled });
+}
+
+function validateRegistryPayloads(level) {
+  const vesselIds = new Set();
+  for (let i = 0; i < level.vessels.length; i += 1) {
+    const entity = createWaterVessel(level.vessels[i]);
+    const vid = entity.getId();
+    if (vesselIds.has(vid)) {
+      throw new Error(`Duplicate water vessel id in level "${level.id}": "${vid}".`);
+    }
+    vesselIds.add(vid);
+  }
+
+  const siphonIds = new Set();
+  for (let i = 0; i < level.siphons.length; i += 1) {
+    const entity = createSiphon(level.siphons[i]);
+    const sid = entity.getId();
+    if (siphonIds.has(sid)) {
+      throw new Error(`Duplicate siphon id in level "${level.id}": "${sid}".`);
+    }
+    if (!vesselIds.has(entity.getSourceId())) {
+      throw new Error(
+        `Siphon "${sid}" in level "${level.id}" references missing source vessel "${entity.getSourceId()}".`
+      );
+    }
+    if (!vesselIds.has(entity.getDestinationId())) {
+      throw new Error(
+        `Siphon "${sid}" in level "${level.id}" references missing destination vessel "${entity.getDestinationId()}".`
+      );
+    }
+    siphonIds.add(sid);
+  }
+
+  const interactableIds = new Set();
+  for (let i = 0; i < level.interactables.length; i += 1) {
+    const entity = createInteractable(level.interactables[i]);
+    const iid = entity.getId();
+    if (interactableIds.has(iid)) {
+      throw new Error(`Duplicate interactable id in level "${level.id}": "${iid}".`);
+    }
+    interactableIds.add(iid);
+  }
+
+  const gateIds = new Set();
+  const claimedSiphons = new Map();
+  for (let i = 0; i < level.gates.length; i += 1) {
+    const entity = createGate(level.gates[i]);
+    const gid = entity.getId();
+    if (gateIds.has(gid)) {
+      throw new Error(`Duplicate gate id in level "${level.id}": "${gid}".`);
+    }
+    if (interactableIds.has(`gate:${gid}`)) {
+      throw new Error(
+        `Gate interactable id "gate:${gid}" conflicts with an explicit interactable in level "${level.id}".`
+      );
+    }
+    const controlled = entity.getSiphonIds();
+    for (let j = 0; j < controlled.length; j += 1) {
+      const sid = controlled[j];
+      if (!siphonIds.has(sid)) {
+        throw new Error(
+          `Gate "${gid}" in level "${level.id}" references missing siphon "${sid}".`
+        );
+      }
+      if (claimedSiphons.has(sid)) {
+        throw new Error(
+          `Siphon "${sid}" in level "${level.id}" is claimed by multiple gates ("${claimedSiphons.get(sid)}" and "${gid}").`
+        );
+      }
+      claimedSiphons.set(sid, gid);
+    }
+    gateIds.add(gid);
+  }
+
+  if (level.puzzle !== null) {
+    normalizePuzzleDefinition(level.puzzle, DEFAULT_CONDITION_EVALUATORS, PUZZLE_CONFIG);
+  }
+}
+
+/**
+ * Validates and normalizes a playable chamber definition without touching live state.
+ */
+export function normalizeLevelDefinition(rawLevel, { totalLevels = GAME_CONFIG.totalLevels } = {}) {
+  assertPlainObject(rawLevel, 'Level definition');
+  assertAllowedKeys(rawLevel, LEVEL_KEYS, 'level definition');
+
+  if (!Number.isInteger(rawLevel.number)) {
+    throw new TypeError(`Level number must be an integer, received ${rawLevel.number}.`);
+  }
+  if (rawLevel.number < 1 || rawLevel.number > totalLevels) {
+    throw new RangeError(
+      `Level number (${rawLevel.number}) must lie within [1, ${totalLevels}].`
+    );
+  }
+
+  assertNonEmptyString(rawLevel.id, 'level.id');
+  const name = rawLevel.name !== undefined ? rawLevel.name : rawLevel.id;
+  assertNonEmptyString(name, 'level.name');
+  const subtitle = rawLevel.subtitle !== undefined ? rawLevel.subtitle : '';
+  if (typeof subtitle !== 'string') {
+    throw new TypeError('level.subtitle must be a string.');
+  }
+
+  if (rawLevel.metadata !== undefined) {
+    assertPlainObject(rawLevel.metadata, 'level.metadata');
+  }
+  const metadata = Object.freeze({ ...(rawLevel.metadata ?? {}) });
+
+  const hasCustomLayout = rawLevel.worldLayout !== undefined && rawLevel.worldLayout !== null;
+  const worldLayout = hasCustomLayout
+    ? normalizeWorldLayout(rawLevel.worldLayout)
+    : DEFAULT_WORLD_LAYOUT;
+
+  const obstacles = normalizeObstacles(rawLevel.obstacles, worldLayout, hasCustomLayout);
+
+  // Player spawn & facing
+  const rawPlayer = rawLevel.player ?? {};
   assertPlainObject(rawPlayer, 'level.player');
   assertAllowedKeys(rawPlayer, PLAYER_KEYS, 'level.player');
-  const spawnX = rawPlayer.spawnX ?? rawPlayer.x ?? PLAYER_CONFIG.spawnX;
-  const spawnY = rawPlayer.spawnY ?? rawPlayer.y ?? PLAYER_CONFIG.spawnY;
+  const spawnX = rawPlayer.spawnX ?? PLAYER_CONFIG.spawnX;
+  const spawnY = rawPlayer.spawnY ?? PLAYER_CONFIG.spawnY;
   const facingX = rawPlayer.facingX ?? 0;
   const facingY = rawPlayer.facingY ?? -1;
-
   assertFiniteNumber(spawnX, 'level.player.spawnX');
   assertFiniteNumber(spawnY, 'level.player.spawnY');
   assertFiniteNumber(facingX, 'level.player.facingX');
   assertFiniteNumber(facingY, 'level.player.facingY');
-
-  const len = Math.hypot(facingX, facingY);
-  if (len <= 0) {
+  const facingLen = Math.hypot(facingX, facingY);
+  if (facingLen <= 0) {
     throw new RangeError('level.player facing vector must be non-zero.');
   }
-
-  return Object.freeze({
+  const player = Object.freeze({
     spawnX,
     spawnY,
-    facingX: facingX / len,
-    facingY: facingY / len
+    facingX: facingX / facingLen,
+    facingY: facingY / facingLen
   });
-}
 
-function validateEntityCollections({ vessels, siphons, gates, interactables }) {
+  // Camera bounds
+  const rawCamera = rawLevel.camera ?? {};
+  assertPlainObject(rawCamera, 'level.camera');
+  assertAllowedKeys(rawCamera, CAMERA_KEYS, 'level.camera');
+  const cameraWorldBounds =
+    rawCamera.worldBounds !== undefined
+      ? normalizeBounds(rawCamera.worldBounds, 'level.camera.worldBounds')
+      : worldLayout.worldBounds;
+  const camera = Object.freeze({ worldBounds: cameraWorldBounds });
+
+  // Flywheel initial energy
+  const rawFlywheel = rawLevel.flywheel ?? {};
+  assertPlainObject(rawFlywheel, 'level.flywheel');
+  assertAllowedKeys(rawFlywheel, FLYWHEEL_KEYS, 'level.flywheel');
+  const initialEnergy = rawFlywheel.initialEnergy ?? FLYWHEEL_CONFIG.initialEnergy;
+  assertFiniteNumber(initialEnergy, 'level.flywheel.initialEnergy');
+  if (initialEnergy < FLYWHEEL_CONFIG.minEnergy || initialEnergy > FLYWHEEL_CONFIG.maxEnergy) {
+    throw new RangeError(
+      `level.flywheel.initialEnergy (${initialEnergy}) must lie within [${FLYWHEEL_CONFIG.minEnergy}, ${FLYWHEEL_CONFIG.maxEnergy}].`
+    );
+  }
+  const flywheel = Object.freeze({ initialEnergy });
+
+  // Torque
+  const torque = validateTorqueOptions(rawLevel.torque);
+
+  // Shadow
+  const rawShadow = rawLevel.shadow ?? {};
+  assertPlainObject(rawShadow, 'level.shadow');
+  assertAllowedKeys(rawShadow, SHADOW_KEYS, 'level.shadow');
+  if (rawShadow.enabled !== undefined && typeof rawShadow.enabled !== 'boolean') {
+    throw new TypeError('level.shadow.enabled must be a boolean.');
+  }
+  const shadowBounds =
+    rawShadow.worldBounds !== undefined
+      ? normalizeBounds(rawShadow.worldBounds, 'level.shadow.worldBounds')
+      : worldLayout.walkableBounds;
+  const shadow = Object.freeze({
+    enabled: rawShadow.enabled ?? SHADOW_CONFIG.enabled,
+    worldBounds: shadowBounds
+  });
+
+  // Registries
+  const vessels = rawLevel.vessels ?? [];
+  const siphons = rawLevel.siphons ?? [];
+  const gates = rawLevel.gates ?? [];
+  const interactables = rawLevel.interactables ?? [];
   if (!Array.isArray(vessels)) {
     throw new TypeError('level.vessels must be an array.');
   }
@@ -222,358 +361,104 @@ function validateEntityCollections({ vessels, siphons, gates, interactables }) {
     throw new TypeError('level.interactables must be an array.');
   }
 
-  const vesselIds = new Set();
-  for (let i = 0; i < vessels.length; i += 1) {
-    const vessel = createWaterVessel(vessels[i]);
-    const id = vessel.getId();
-    if (vesselIds.has(id)) {
-      throw new Error(`Duplicate water vessel id: "${id}".`);
-    }
-    vesselIds.add(id);
-  }
+  const puzzle = rawLevel.puzzle === undefined ? null : rawLevel.puzzle;
 
-  const siphonIds = new Set();
-  for (let i = 0; i < siphons.length; i += 1) {
-    const siphon = createSiphon(siphons[i]);
-    const id = siphon.getId();
-    if (siphonIds.has(id)) {
-      throw new Error(`Duplicate siphon id: "${id}".`);
-    }
-    if (!vesselIds.has(siphon.getSourceId())) {
-      throw new Error(
-        `Siphon "${id}" references missing source vessel "${siphon.getSourceId()}".`
-      );
-    }
-    if (!vesselIds.has(siphon.getDestinationId())) {
-      throw new Error(
-        `Siphon "${id}" references missing destination vessel "${siphon.getDestinationId()}".`
-      );
-    }
-    siphonIds.add(id);
-  }
-
-  const gateIds = new Set();
-  const claimedSiphons = new Map();
-  for (let i = 0; i < gates.length; i += 1) {
-    const gate = createGate(gates[i]);
-    const id = gate.getId();
-    if (gateIds.has(id)) {
-      throw new Error(`Duplicate gate id: "${id}".`);
-    }
-    const controlled = gate.getSiphonIds();
-    for (let j = 0; j < controlled.length; j += 1) {
-      const sid = controlled[j];
-      if (!siphonIds.has(sid)) {
-        throw new Error(`Gate "${id}" references missing siphon "${sid}".`);
-      }
-      if (claimedSiphons.has(sid)) {
-        throw new Error(
-          `Siphon "${sid}" is already claimed by gate "${claimedSiphons.get(sid)}".`
-        );
-      }
-      claimedSiphons.set(sid, id);
-    }
-    gateIds.add(id);
-  }
-
-  const interactableIds = new Set();
-  for (let i = 0; i < interactables.length; i += 1) {
-    const item = createInteractable(interactables[i]);
-    const id = item.getId();
-    if (interactableIds.has(id)) {
-      throw new Error(`Duplicate interactable id: "${id}".`);
-    }
-    if (id.startsWith('gate:') && gateIds.has(id.slice(5))) {
-      throw new Error(`Interactable id "${id}" conflicts with auto-registered gate "${id}".`);
-    }
-    interactableIds.add(id);
-  }
-}
-
-/**
- * Validates and normalizes a declarative level definition (layout, spawn, camera,
- * flywheel, torque, shadow, registries, and puzzle) before touching live systems.
- */
-export function normalizeLevelDefinition(
-  rawLevel,
-  {
-    totalLevels = GAME_CONFIG.totalLevels,
-    minFlywheelEnergy = FLYWHEEL_CONFIG.minEnergy,
-    maxFlywheelEnergy = FLYWHEEL_CONFIG.maxEnergy
-  } = {}
-) {
-  assertPlainObject(rawLevel, 'Level definition');
-  assertAllowedKeys(rawLevel, TOP_LEVEL_KEYS, 'level definition');
-
-  const number = rawLevel.number ?? 1;
-  if (!Number.isInteger(number) || number < 1 || number > totalLevels) {
-    throw new RangeError(
-      `Level number must be an integer within [1, ${totalLevels}], received ${number}.`
-    );
-  }
-
-  const id = rawLevel.id ?? `level-${number}`;
-  assertNonEmptyString(id, 'Level id');
-
-  const name = rawLevel.name ?? id;
-  assertNonEmptyString(name, 'Level name');
-
-  if (rawLevel.subtitle !== undefined && typeof rawLevel.subtitle !== 'string') {
-    throw new TypeError('Level subtitle must be a string.');
-  }
-  const subtitle = rawLevel.subtitle ?? '';
-
-  const rawMeta = rawLevel.metadata ?? {};
-  assertPlainObject(rawMeta, 'level.metadata');
-
-  const worldLayout = normalizeWorldLayout(rawLevel.worldLayout);
-  const obstacles = normalizeObstacles(rawLevel.obstacles, worldLayout);
-  const player = normalizePlayerSection(rawLevel.player ?? {});
-
-  const rawCamera = rawLevel.camera ?? {};
-  assertPlainObject(rawCamera, 'level.camera');
-  assertAllowedKeys(rawCamera, CAMERA_KEYS, 'level.camera');
-  const cameraWorldBounds =
-    rawCamera.worldBounds === undefined
-      ? worldLayout.worldBounds
-      : normalizeBounds(rawCamera.worldBounds, 'level.camera.worldBounds');
-
-  const rawFlywheel = rawLevel.flywheel ?? {};
-  assertPlainObject(rawFlywheel, 'level.flywheel');
-  assertAllowedKeys(rawFlywheel, FLYWHEEL_KEYS, 'level.flywheel');
-  const initialEnergy = rawFlywheel.initialEnergy ?? FLYWHEEL_CONFIG.initialEnergy;
-  assertFiniteNumber(initialEnergy, 'level.flywheel.initialEnergy');
-  if (initialEnergy < minFlywheelEnergy || initialEnergy > maxFlywheelEnergy) {
-    throw new RangeError(
-      `level.flywheel.initialEnergy (${initialEnergy}) must be within [${minFlywheelEnergy}, ${maxFlywheelEnergy}].`
-    );
-  }
-
-  const rawTorque = rawLevel.torque ?? {};
-  assertPlainObject(rawTorque, 'level.torque');
-  const torque = validateTorqueConfig({ ...TORQUE_CONFIG, ...rawTorque });
-
-  const rawShadow = rawLevel.shadow ?? {};
-  assertPlainObject(rawShadow, 'level.shadow');
-  assertAllowedKeys(rawShadow, SHADOW_KEYS, 'level.shadow');
-  if (rawShadow.enabled !== undefined && typeof rawShadow.enabled !== 'boolean') {
-    throw new TypeError(`level.shadow.enabled must be a boolean, received ${rawShadow.enabled}.`);
-  }
-  const shadow = Object.freeze({
-    enabled: rawShadow.enabled ?? SHADOW_CONFIG.enabled,
-    worldBounds:
-      rawShadow.worldBounds === undefined
-        ? worldLayout.walkableBounds
-        : normalizeBounds(rawShadow.worldBounds, 'level.shadow.worldBounds')
-  });
-
-  const vessels = rawLevel.vessels ?? [];
-  const siphons = rawLevel.siphons ?? [];
-  const gates = rawLevel.gates ?? [];
-  const interactables = rawLevel.interactables ?? [];
-  validateEntityCollections({ vessels, siphons, gates, interactables });
-
-  let puzzle = null;
-  if (rawLevel.puzzle !== undefined && rawLevel.puzzle !== null) {
-    puzzle = normalizePuzzleDefinition(rawLevel.puzzle);
-  }
-
-  return Object.freeze({
-    number,
-    id,
+  const normalized = Object.freeze({
+    number: rawLevel.number,
+    id: rawLevel.id,
     name,
     subtitle,
-    metadata: Object.freeze({ ...rawMeta }),
+    metadata,
     worldLayout,
     obstacles,
     player,
-    camera: Object.freeze({ worldBounds: cameraWorldBounds }),
-    flywheel: Object.freeze({ initialEnergy }),
+    camera,
+    flywheel,
     torque,
     shadow,
-    vessels: Object.freeze(vessels.map(freezeSpecCopy)),
-    siphons: Object.freeze(siphons.map(freezeSpecCopy)),
-    gates: Object.freeze(gates.map(freezeSpecCopy)),
-    interactables: Object.freeze(interactables.map(freezeSpecCopy)),
+    vessels: Object.freeze([...vessels]),
+    siphons: Object.freeze([...siphons]),
+    gates: Object.freeze([...gates]),
+    interactables: Object.freeze([...interactables]),
     puzzle
   });
+
+  validateRegistryPayloads(normalized);
+  return normalized;
 }
 
 /**
- * Coordinates safe runtime hot-swapping across core lifecycle, rendering layout,
- * movement/camera bounds, flywheel/torque/shadow configs, entity registries,
- * puzzles, and sequential progression with rollback recovery on failure.
+ * Coordinates safe runtime level loading, dependency-ordered teardown and population,
+ * pre-flight validation, progression enforcement, and rollback on partial failure.
  */
 export function createLevelLoader({
   levels = [],
-  initialLevel = null,
+  initialLevelNumber = 1,
+  totalLevels = GAME_CONFIG.totalLevels,
   game = null,
   state = null,
   events = null,
-  input = null,
+  progression = null,
   player = null,
   movement = null,
   cameraSystem = null,
-  camera = null,
   flywheel = null,
   energyManager = null,
   waterVessels = null,
   siphons = null,
   gates = null,
   interaction = null,
-  shadow = null,
   torque = null,
+  shadow = null,
   puzzle = null,
-  progression = null,
-  worldLayers = null,
-  renderer = null,
   setWorldLayout = null,
-  uiControllers = [],
-  totalLevels = GAME_CONFIG.totalLevels
+  resetControllers = null
 } = {}) {
   if (!Number.isInteger(totalLevels) || totalLevels < 1) {
     throw new RangeError(`totalLevels must be a positive integer, received ${totalLevels}.`);
   }
-  if (!Array.isArray(levels)) {
-    throw new TypeError('levels must be an array of level definitions.');
-  }
-
-  const minFlywheelEnergy = flywheel?.getMinEnergy?.() ?? FLYWHEEL_CONFIG.minEnergy;
-  const maxFlywheelEnergy = flywheel?.getMaxEnergy?.() ?? FLYWHEEL_CONFIG.maxEnergy;
 
   /** @type {Map<number, ReturnType<typeof normalizeLevelDefinition>>} */
   const levelsByNumber = new Map();
   let activeLevel = null;
   let isLoading = false;
 
-  function validateWithBounds(rawDef) {
-    return normalizeLevelDefinition(rawDef, {
-      totalLevels,
-      minFlywheelEnergy,
-      maxFlywheelEnergy
-    });
-  }
-
-  function registerLevel(rawDef, { replace = false } = {}) {
-    const normalized = validateWithBounds(rawDef);
-    if (!replace && levelsByNumber.has(normalized.number)) {
-      throw new Error(`Level ${normalized.number} is already registered.`);
+  function registerLevel(rawLevel) {
+    const normalized = normalizeLevelDefinition(rawLevel, { totalLevels });
+    if (levelsByNumber.has(normalized.number)) {
+      throw new Error(`Duplicate level number registered: ${normalized.number}.`);
     }
     levelsByNumber.set(normalized.number, normalized);
+    if (normalized.number === initialLevelNumber && activeLevel === null) {
+      activeLevel = normalized;
+    }
     return normalized;
   }
 
-  function registerLevels(rawDefs = [], options = {}) {
-    if (!Array.isArray(rawDefs)) {
-      throw new TypeError('registerLevels requires an array of level definitions.');
-    }
-    const staged = [];
-    for (let i = 0; i < rawDefs.length; i += 1) {
-      const normalized = validateWithBounds(rawDefs[i]);
-      if (
-        !options.replace &&
-        (levelsByNumber.has(normalized.number) ||
-          staged.some((entry) => entry.number === normalized.number))
-      ) {
-        throw new Error(`Duplicate level number registration: ${normalized.number}.`);
-      }
-      staged.push(normalized);
-    }
-    for (let i = 0; i < staged.length; i += 1) {
-      levelsByNumber.set(staged[i].number, staged[i]);
-    }
-    return Object.freeze(staged);
-  }
-
-  if (levels.length > 0) {
-    registerLevels(levels);
-  }
-
-  if (initialLevel !== null) {
-    activeLevel = validateWithBounds(initialLevel);
-    if (!levelsByNumber.has(activeLevel.number)) {
-      levelsByNumber.set(activeLevel.number, activeLevel);
+  if (Array.isArray(levels)) {
+    for (let i = 0; i < levels.length; i += 1) {
+      registerLevel(levels[i]);
     }
   }
 
-  function applyWorldVisualLayout(worldLayout) {
-    if (typeof setWorldLayout === 'function') {
-      setWorldLayout(worldLayout);
-      return;
+  function buildContext() {
+    if (!state && !events) {
+      return null;
     }
-    if (worldLayers && typeof worldLayers.setLayout === 'function') {
-      worldLayers.setLayout(worldLayout);
-      const keys = worldLayers.cacheKeys ?? [];
-      if (renderer && typeof renderer.invalidateSurface === 'function') {
-        for (let i = 0; i < keys.length; i += 1) {
-          renderer.invalidateSurface(keys[i]);
-        }
-      }
-    }
+    return { config: GAME_CONFIG, state, events };
   }
 
-  function resetUiControllers(ctx) {
-    for (let i = 0; i < uiControllers.length; i += 1) {
-      uiControllers[i]?.reset?.(ctx);
-    }
-  }
-
-  function applyLevelToRuntime(levelDef, ctx) {
-    // 1. Clear puzzle and registries in strict reverse-dependency order.
+  function clearRegistriesInOrder(ctx) {
     puzzle?.clearPuzzle?.(ctx);
     gates?.clear?.(ctx);
     siphons?.clear?.(ctx);
     waterVessels?.clear?.(ctx);
     interaction?.clear?.(ctx);
+  }
 
-    // 2. Settle active hazards and transient UI feedback cleanly.
-    torque?.configure?.({ enabled: false }, ctx);
-    resetUiControllers(ctx);
-
-    // 3. Apply world visuals, geometry bounds, and system configurations.
-    applyWorldVisualLayout(levelDef.worldLayout);
-
-    movement?.setWorldGeometry?.({
-      obstacles: levelDef.obstacles,
-      bounds: levelDef.worldLayout.walkableBounds
-    });
-    torque?.setWorldGeometry?.({
-      obstacles: levelDef.obstacles,
-      bounds: levelDef.worldLayout.walkableBounds
-    });
-
-    if (cameraSystem && typeof cameraSystem.setWorldBounds === 'function') {
-      cameraSystem.setWorldBounds(levelDef.camera.worldBounds);
-    } else if (camera && typeof camera.setBounds === 'function') {
-      camera.setBounds(levelDef.camera.worldBounds);
-    }
-
-    player?.setSpawn?.(
-      levelDef.player.spawnX,
-      levelDef.player.spawnY,
-      levelDef.player.facingX,
-      levelDef.player.facingY
-    );
-
-    flywheel?.setInitialEnergy?.(levelDef.flywheel.initialEnergy);
-    shadow?.setEnabled?.(levelDef.shadow.enabled, ctx);
-    shadow?.setWorldBounds?.(levelDef.shadow.worldBounds, ctx);
-    torque?.configure?.(levelDef.torque, ctx);
-
-    // 4. Populate new entity registries in dependency order.
-    waterVessels?.loadMany?.(levelDef.vessels, { replace: false, ctx });
-    siphons?.loadMany?.(levelDef.siphons, { replace: false, ctx });
-    gates?.loadMany?.(levelDef.gates, { replace: false, ctx });
-    interaction?.loadMany?.(levelDef.interactables, { replace: false, ctx });
-
-    // 5. Reset chamber systems so entities start cleanly at initial spawn & energy.
+  function resetChamberForLoadedLevel(ctx) {
     movement?.reset?.(ctx);
-    if (cameraSystem && typeof cameraSystem.reset === 'function') {
-      cameraSystem.reset(ctx);
-    } else {
-      camera?.resetShake?.();
-      camera?.setPosition?.(levelDef.player.spawnX, levelDef.player.spawnY);
-    }
+    cameraSystem?.reset?.(ctx);
     waterVessels?.reset?.(ctx);
     siphons?.reset?.(ctx);
     gates?.reset?.(ctx);
@@ -582,95 +467,125 @@ export function createLevelLoader({
     torque?.reset?.(ctx);
     interaction?.reset?.(ctx);
     shadow?.reset?.(ctx);
-    resetUiControllers(ctx);
-
-    // 6. Load new puzzle after systems are reset so initial conditions reflect chamber entry.
-    if (levelDef.puzzle) {
-      puzzle?.loadPuzzle?.(levelDef.puzzle, ctx);
-    } else {
-      puzzle?.clearPuzzle?.(ctx);
-    }
-
-    // 7. Reset simulation timer while keeping campaign progression intact.
-    state?.reset?.({ resetProgression: false });
+    puzzle?.reset?.(ctx);
+    resetControllers?.(ctx);
   }
 
-  function buildContext() {
-    return Object.freeze({
-      config: GAME_CONFIG,
-      state,
-      events,
-      input
+  function applyLevelToSystems(levelDef, ctx) {
+    // 1. Tear down prior chamber entities & hazard timers safely.
+    clearRegistriesInOrder(ctx);
+    if (torque) {
+      torque.configure({ enabled: false }, ctx);
+    }
+    resetControllers?.(ctx);
+
+    // 2. Apply world geometry, layout, and system configurations.
+    setWorldLayout?.(levelDef.worldLayout);
+    movement?.setWorldGeometry?.({
+      obstacles: levelDef.obstacles,
+      bounds: levelDef.worldLayout.walkableBounds
     });
-  }
-
-  function restoreModeAfterStop(targetMode, wasLoopRunning) {
-    if (!state) {
-      return;
-    }
-    if (targetMode === GAME_MODES.RUNNING || targetMode === GAME_MODES.COMPLETE) {
-      if (game && typeof game.start === 'function') {
-        game.start({ startLoop: wasLoopRunning });
-      } else {
-        state.setMode(GAME_MODES.RUNNING);
-      }
-    } else if (targetMode === GAME_MODES.PAUSED) {
-      if (game && typeof game.start === 'function') {
-        game.start({ startLoop: false });
-        game.pause?.();
-      } else {
-        state.setMode(GAME_MODES.PAUSED);
-      }
-    }
-  }
-
-  function getSnapshot() {
-    return Object.freeze({
-      currentLevel: activeLevel?.number ?? state?.getSnapshot?.().progression?.currentLevel ?? null,
-      levelId: activeLevel?.id ?? null,
-      levelName: activeLevel?.name ?? null,
-      registeredLevels: Object.freeze([...levelsByNumber.keys()].sort((a, b) => a - b)),
-      loading: isLoading
+    torque?.setWorldGeometry?.({
+      obstacles: levelDef.obstacles,
+      bounds: levelDef.worldLayout.walkableBounds
     });
+    cameraSystem?.setWorldBounds?.(levelDef.camera.worldBounds);
+
+    if (shadow) {
+      shadow.setEnabled(levelDef.shadow.enabled, ctx);
+      shadow.setWorldBounds(levelDef.shadow.worldBounds, ctx);
+    }
+
+    if (flywheel) {
+      if (
+        levelDef.flywheel.initialEnergy < flywheel.getMinEnergy() ||
+        levelDef.flywheel.initialEnergy > flywheel.getMaxEnergy()
+      ) {
+        throw new RangeError(
+          `level.flywheel.initialEnergy (${levelDef.flywheel.initialEnergy}) outside flywheel capacity.`
+        );
+      }
+      flywheel.setInitialEnergy(levelDef.flywheel.initialEnergy);
+    }
+
+    if (torque) {
+      torque.configure({ ...TORQUE_CONFIG, ...levelDef.torque }, ctx);
+    }
+
+    player?.setSpawn?.({
+      x: levelDef.player.spawnX,
+      y: levelDef.player.spawnY,
+      facingX: levelDef.player.facingX,
+      facingY: levelDef.player.facingY
+    });
+    movement?.reset?.(ctx);
+
+    // 3. Populate new level registries in strict dependency order.
+    waterVessels?.loadMany?.(levelDef.vessels, ctx);
+    siphons?.loadMany?.(levelDef.siphons, ctx);
+    gates?.loadMany?.(levelDef.gates, ctx);
+    interaction?.loadMany?.(levelDef.interactables, { replace: false, ctx });
+    if (puzzle) {
+      if (levelDef.puzzle !== null) {
+        puzzle.loadPuzzle(levelDef.puzzle, ctx);
+      } else {
+        puzzle.clearPuzzle(ctx);
+      }
+    }
+
+    // 4. Reset runtime snapshots & timers to clean entry state.
+    resetChamberForLoadedLevel(ctx);
   }
 
-  function loadLevel(levelOrNumber, options = {}) {
+  function resolveTargetDefinition(levelNumberOrDef) {
+    if (typeof levelNumberOrDef === 'number') {
+      if (!Number.isInteger(levelNumberOrDef) || levelNumberOrDef < 1 || levelNumberOrDef > totalLevels) {
+        throw new RangeError(`Level number (${levelNumberOrDef}) must lie within [1, ${totalLevels}].`);
+      }
+      const found = levelsByNumber.get(levelNumberOrDef);
+      if (!found) {
+        throw new Error(`No level definition registered for level ${levelNumberOrDef}.`);
+      }
+      return found;
+    }
+    return normalizeLevelDefinition(levelNumberOrDef, { totalLevels });
+  }
+
+  function resolveShouldStart(startOption, prevMode) {
+    if (startOption === true || startOption === false) {
+      return startOption;
+    }
+    return (
+      prevMode === GAME_MODES.RUNNING ||
+      prevMode === GAME_MODES.PAUSED ||
+      prevMode === GAME_MODES.COMPLETE
+    );
+  }
+
+  function loadLevel(
+    levelNumberOrDef,
+    { enforceProgression = true, start = 'auto', startLoop } = {}
+  ) {
     if (isLoading) {
-      throw new Error('Level loader is already switching levels.');
+      throw new Error('Concurrent level loading is not supported.');
     }
 
-    let targetDef;
-    if (typeof levelOrNumber === 'number') {
-      if (!Number.isInteger(levelOrNumber) || levelOrNumber < 1 || levelOrNumber > totalLevels) {
-        throw new RangeError(
-          `Level ${levelOrNumber} is outside valid bounds [1, ${totalLevels}].`
-        );
-      }
-      targetDef = levelsByNumber.get(levelOrNumber);
-      if (!targetDef) {
-        throw new Error(`Level ${levelOrNumber} is not registered.`);
-      }
-    } else {
-      targetDef = validateWithBounds(levelOrNumber);
+    // Pre-flight validation (zero live mutations).
+    const targetLevel = resolveTargetDefinition(levelNumberOrDef);
+
+    if (enforceProgression && progression && !progression.canSelectLevel(targetLevel.number)) {
+      const snap = progression.getSnapshot();
+      throw new RangeError(
+        `Level ${targetLevel.number} is locked (unlocked up to ${snap.unlockedLevel}).`
+      );
     }
 
-    if (!options.bypassProgression && progression) {
-      if (!progression.canSelectLevel(targetDef.number)) {
-        const progSnap = progression.getSnapshot();
-        throw new RangeError(
-          `Level ${targetDef.number} is locked (unlocked up to ${progSnap.unlockedLevel}).`
-        );
-      }
-    }
-
+    const ctx = buildContext();
     const previousLevel = activeLevel;
     const previousMode = state?.getMode?.() ?? null;
     const wasLoopRunning = Boolean(game?.isLoopRunning?.());
-    const previousLevelNumber =
-      progression?.getSnapshot?.().currentLevel ??
-      state?.getSnapshot?.().progression?.currentLevel ??
-      1;
-    const ctx = buildContext();
+    const useStartLoop = startLoop !== undefined ? Boolean(startLoop) : wasLoopRunning;
+    const previousProgLevel = progression?.getSnapshot?.()?.currentLevel ?? null;
 
     isLoading = true;
     try {
@@ -682,77 +597,71 @@ export function createLevelLoader({
       ) {
         game.stop();
       }
-      input?.reset?.();
-
-      events?.emit('level:loading', {
-        fromLevel: previousLevelNumber,
-        toLevel: targetDef.number,
-        levelId: targetDef.id
-      });
 
       try {
-        applyLevelToRuntime(targetDef, ctx);
+        applyLevelToSystems(targetLevel, ctx);
 
-        if (progression && !options.bypassProgression) {
-          progression.selectLevel(targetDef.number, ctx);
-        } else if (progression && progression.canSelectLevel(targetDef.number)) {
-          progression.selectLevel(targetDef.number, ctx);
+        if (progression) {
+          if (progression.canSelectLevel(targetLevel.number)) {
+            progression.selectLevel(targetLevel.number, ctx);
+          }
+        } else if (state && targetLevel.number <= state.getSnapshot().progression.unlockedLevel) {
+          state.setCurrentLevel(targetLevel.number);
         }
-      } catch (loadError) {
-        if (previousLevel) {
-          try {
-            applyLevelToRuntime(previousLevel, ctx);
-            if (progression && progression.canSelectLevel(previousLevelNumber)) {
-              progression.selectLevel(previousLevelNumber, ctx);
-            }
-            restoreModeAfterStop(previousMode, wasLoopRunning);
-            game?.render?.(0);
-          } catch {
-            // Preserve original failure diagnostic if rollback also encounters an error.
+
+        state?.reset?.({ resetProgression: false });
+        activeLevel = targetLevel;
+
+        if (game && resolveShouldStart(start, previousMode)) {
+          game.start({ startLoop: useStartLoop });
+        } else if (!game && state && resolveShouldStart(start, previousMode)) {
+          if (state.getMode() !== GAME_MODES.RUNNING) {
+            state.setMode(GAME_MODES.RUNNING);
           }
         }
+        game?.render?.(0);
+
+        const loadedSnapshot = Object.freeze({
+          number: targetLevel.number,
+          id: targetLevel.id,
+          name: targetLevel.name,
+          subtitle: targetLevel.subtitle
+        });
+        events?.emit('level:loaded', {
+          level: loadedSnapshot,
+          previousLevelNumber: previousProgLevel
+        });
+        return targetLevel;
+      } catch (loadError) {
+        let rolledBack = false;
+        if (previousLevel) {
+          try {
+            applyLevelToSystems(previousLevel, ctx);
+            if (progression && previousProgLevel !== null && progression.canSelectLevel(previousProgLevel)) {
+              progression.selectLevel(previousProgLevel, ctx);
+            }
+            state?.reset?.({ resetProgression: false });
+            if (game && resolveShouldStart('auto', previousMode)) {
+              game.start({ startLoop: wasLoopRunning });
+              if (previousMode === GAME_MODES.PAUSED) {
+                game.pause();
+              }
+            }
+            game?.render?.(0);
+            rolledBack = true;
+          } catch {
+            rolledBack = false;
+          }
+        }
+
         events?.emit('level:loadFailed', {
-          fromLevel: previousLevelNumber,
-          toLevel: targetDef.number,
-          levelId: targetDef.id,
-          error: loadError?.message ?? String(loadError)
+          levelNumber: targetLevel.number,
+          levelId: targetLevel.id,
+          error: loadError?.message ?? String(loadError),
+          rolledBack
         });
         throw loadError;
       }
-
-      activeLevel = targetDef;
-      if (options.register !== false && !levelsByNumber.has(targetDef.number)) {
-        levelsByNumber.set(targetDef.number, targetDef);
-      }
-
-      const shouldStart =
-        options.start !== undefined
-          ? Boolean(options.start)
-          : previousMode === GAME_MODES.RUNNING ||
-            previousMode === GAME_MODES.COMPLETE ||
-            Boolean(options.autoStart);
-
-      if (shouldStart) {
-        if (game && typeof game.start === 'function') {
-          game.start({ startLoop: options.startLoop ?? wasLoopRunning });
-        } else if (state) {
-          state.setMode(GAME_MODES.RUNNING);
-        }
-      } else if (previousMode === GAME_MODES.PAUSED && options.preservePaused) {
-        restoreModeAfterStop(GAME_MODES.PAUSED, false);
-      }
-
-      game?.render?.(0);
-
-      const snapshot = getSnapshot();
-      events?.emit('level:loaded', {
-        fromLevel: previousLevelNumber,
-        level: targetDef.number,
-        levelId: targetDef.id,
-        levelName: targetDef.name,
-        snapshot
-      });
-      return snapshot;
     } finally {
       isLoading = false;
     }
@@ -760,17 +669,11 @@ export function createLevelLoader({
 
   return Object.freeze({
     registerLevel,
-    registerLevels,
-    hasLevel: (levelNumber) => levelsByNumber.has(levelNumber),
     getLevel: (levelNumber) => levelsByNumber.get(levelNumber) ?? null,
-    listLevels: () =>
-      Object.freeze(
-        [...levelsByNumber.values()].sort((a, b) => a.number - b.number)
-      ),
-    loadLevel,
+    hasLevel: (levelNumber) => levelsByNumber.has(levelNumber),
+    getRegisteredLevels: () =>
+      Object.freeze([...levelsByNumber.values()].sort((a, b) => a.number - b.number)),
     getCurrentLevel: () => activeLevel,
-    getCurrentLevelNumber: () =>
-      activeLevel?.number ?? state?.getSnapshot?.().progression?.currentLevel ?? null,
-    getSnapshot
+    loadLevel
   });
 }

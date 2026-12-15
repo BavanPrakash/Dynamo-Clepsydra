@@ -1,9 +1,11 @@
 /**
  * Levels module namespace.
- * Reserved for the 5 sequentially unlockable chamber definitions.
+ * Exports the level loader, schema validator, and future chamber definitions.
  */
 export const LEVELS_LAYER = Object.freeze({
   name: 'levels',
   status: 'foundation',
   registeredLevels: Object.freeze([])
 });
+
+export { createLevelLoader, normalizeLevelDefinition } from './levelLoader.js';
