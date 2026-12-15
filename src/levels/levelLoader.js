@@ -471,6 +471,19 @@ export function createLevelLoader({
     resetControllers?.(ctx);
   }
 
+  function validateFlywheelEnergyBounds(levelDef) {
+    if (!flywheel) {
+      return;
+    }
+    const min = flywheel.getMinEnergy();
+    const max = flywheel.getMaxEnergy();
+    if (levelDef.flywheel.initialEnergy < min || levelDef.flywheel.initialEnergy > max) {
+      throw new RangeError(
+        `level.flywheel.initialEnergy (${levelDef.flywheel.initialEnergy}) must lie within flywheel capacity [${min}, ${max}].`
+      );
+    }
+  }
+
   function applyLevelToSystems(levelDef, ctx) {
     // 1. Tear down prior chamber entities & hazard timers safely.
     clearRegistriesInOrder(ctx);
@@ -497,14 +510,6 @@ export function createLevelLoader({
     }
 
     if (flywheel) {
-      if (
-        levelDef.flywheel.initialEnergy < flywheel.getMinEnergy() ||
-        levelDef.flywheel.initialEnergy > flywheel.getMaxEnergy()
-      ) {
-        throw new RangeError(
-          `level.flywheel.initialEnergy (${levelDef.flywheel.initialEnergy}) outside flywheel capacity.`
-        );
-      }
       flywheel.setInitialEnergy(levelDef.flywheel.initialEnergy);
     }
 
@@ -579,6 +584,8 @@ export function createLevelLoader({
         `Level ${targetLevel.number} is locked (unlocked up to ${snap.unlockedLevel}).`
       );
     }
+
+    validateFlywheelEnergyBounds(targetLevel);
 
     const ctx = buildContext();
     const previousLevel = activeLevel;

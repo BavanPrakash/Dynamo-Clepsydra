@@ -689,3 +689,95 @@ test('bootstrapGame applies custom Level 1 before game init/start without duplic
     }
   }
 });
+
+test('loadLevel validates injected flywheel min/max bounds in preflight before stopping game or mutating chamber state', () => {
+  const { fakeDoc, fakeWin } = createFakeDomEnv();
+  const storage = createMemoryStorage();
+  storage.setItem(
+    'dynamo-clepsydra:progression',
+    JSON.stringify({ version: 1, unlockedLevel: 2, completedLevels: [1] })
+  );
+
+  // Use tighter flywheel bounds [10, 80] than default FLYWHEEL_CONFIG [0, 100]
+  const belowMinLevel = {
+    ...makeLevel2Definition(),
+    flywheel: { initialEnergy: 5 }
+  };
+  const aboveMaxLevel = {
+    ...makeLevel2Definition(),
+    flywheel: { initialEnergy: 95 }
+  };
+  const exactMinLevel = {
+    ...makeLevel2Definition(),
+    flywheel: { initialEnergy: 10 }
+  };
+  const exactMaxLevel = {
+    ...makeLevel2Definition(),
+    id: 'level-2-max-boundary',
+    flywheel: { initialEnergy: 80 }
+  };
+
+  withMockRaf(() => {
+    const instance = bootstrapGame({
+      doc: fakeDoc,
+      win: fakeWin,
+      flywheelOptions: { minEnergy: 10, maxEnergy: 80, initialEnergy: 25 },
+      progressionOptions: { storage }
+    });
+
+    const lifecycleEvents = [];
+    instance.events.on('game:stopped', () => lifecycleEvents.push('game:stopped'));
+    instance.events.on('vessel:removed', () => lifecycleEvents.push('vessel:removed'));
+    instance.events.on('siphon:removed', () => lifecycleEvents.push('siphon:removed'));
+    instance.events.on('gate:removed', () => lifecycleEvents.push('gate:removed'));
+    instance.events.on('level:loadFailed', () => lifecycleEvents.push('level:loadFailed'));
+    instance.events.on('puzzle:loaded', () => lifecycleEvents.push('puzzle:loaded'));
+
+    // Snapshot pre-failure Level 1 state
+    const expectedLayoutId = instance.worldLayers.getLayout().id;
+    const expectedSpawn = instance.player.getSpawn();
+    const expectedPos = instance.player.getPosition();
+    const expectedPuzzleId = instance.puzzle.getSnapshot().id;
+    const expectedProg = instance.progression.getSnapshot();
+
+    // 1. Reject initialEnergy below injected minEnergy (5 < 10) with zero live mutations
+    assert.throws(() => instance.loadLevel(belowMinLevel), RangeError);
+    assert.deepEqual(lifecycleEvents, []);
+    assert.equal(instance.game.getState().mode, GAME_MODES.RUNNING);
+    assert.equal(instance.levelLoader.getCurrentLevel().number, 1);
+    assert.equal(instance.waterVessels.has('demo-vessel-west'), true);
+    assert.equal(instance.siphons.has('demo-siphon-east-west'), true);
+    assert.equal(instance.gates.has('demo-gate-upper'), true);
+    assert.equal(instance.interaction.has('chamber-turbine-core'), true);
+    assert.equal(instance.worldLayers.getLayout().id, expectedLayoutId);
+    assert.deepEqual(instance.player.getSpawn(), expectedSpawn);
+    assert.deepEqual(instance.player.getPosition(), expectedPos);
+    assert.equal(instance.flywheel.getInitialEnergy(), 25);
+    assert.equal(instance.flywheel.getEnergy(), 25);
+    assert.equal(instance.puzzle.getSnapshot().id, expectedPuzzleId);
+    assert.equal(instance.progression.getSnapshot().currentLevel, expectedProg.currentLevel);
+    assert.equal(instance.progression.getSnapshot().unlockedLevel, expectedProg.unlockedLevel);
+
+    // 2. Reject initialEnergy above injected maxEnergy (95 > 80) with zero live mutations
+    assert.throws(() => instance.loadLevel(aboveMaxLevel), RangeError);
+    assert.deepEqual(lifecycleEvents, []);
+    assert.equal(instance.game.getState().mode, GAME_MODES.RUNNING);
+    assert.equal(instance.waterVessels.has('demo-vessel-west'), true);
+    assert.equal(instance.flywheel.getEnergy(), 25);
+
+    // 3. Exact lower (10) and upper (80) boundary values are accepted cleanly
+    instance.loadLevel(exactMinLevel);
+    assert.equal(instance.levelLoader.getCurrentLevel().number, 2);
+    assert.equal(instance.flywheel.getInitialEnergy(), 10);
+    assert.equal(instance.flywheel.getEnergy(), 10);
+    assert.equal(instance.game.getState().mode, GAME_MODES.RUNNING);
+
+    instance.loadLevel(exactMaxLevel);
+    assert.equal(instance.levelLoader.getCurrentLevel().id, 'level-2-max-boundary');
+    assert.equal(instance.flywheel.getInitialEnergy(), 80);
+    assert.equal(instance.flywheel.getEnergy(), 80);
+    assert.equal(instance.game.getState().mode, GAME_MODES.RUNNING);
+
+    instance.destroy();
+  });
+});
