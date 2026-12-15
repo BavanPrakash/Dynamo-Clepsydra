@@ -10,7 +10,12 @@ import {
 import { SYSTEMS_LAYER } from './systems/index.js';
 import { ENTITIES_LAYER } from './entities/index.js';
 import { LEVELS_LAYER } from './levels/index.js';
-import { UI_LAYER, createCanvasRenderer, createRenderPipeline } from './ui/index.js';
+import {
+  UI_LAYER,
+  createCanvasRenderer,
+  createRenderPipeline,
+  registerIndustrialWorldLayers
+} from './ui/index.js';
 
 export const FOUNDATION_LAYERS = Object.freeze([
   SYSTEMS_LAYER,
@@ -40,8 +45,9 @@ export function locateGameCanvas(doc = globalThis.document) {
 }
 
 /**
- * Initializes the core engine, camera, render pipeline, input bindings, and
- * Canvas 2D renderer in a browser environment. Returns null when DOM APIs are unavailable.
+ * Initializes the core engine, camera, render pipeline, Dark Industrial Fantasy
+ * environment layers, input bindings, and Canvas 2D renderer in a browser environment.
+ * Returns null when DOM APIs are unavailable.
  */
 export function bootstrapGame({
   doc = globalThis.document,
@@ -49,7 +55,9 @@ export function bootstrapGame({
   systems = [],
   renderLayers = [],
   camera: providedCamera,
-  pipeline: providedPipeline
+  pipeline: providedPipeline,
+  includeWorldLayers = true,
+  worldLayerOptions = {}
 } = {}) {
   if (!doc || !win) {
     return null;
@@ -70,11 +78,17 @@ export function bootstrapGame({
       viewportHeight: GAME_CONFIG.canvasHeight
     });
   const pipeline = providedPipeline ?? createRenderPipeline();
+
+  if (includeWorldLayers) {
+    registerIndustrialWorldLayers(pipeline, worldLayerOptions);
+  }
+
   const renderer = createCanvasRenderer(canvas, {
     config: GAME_CONFIG,
     camera,
     pipeline,
     dpr: win.devicePixelRatio ?? 1,
+    includeDefaultBackdrop: !includeWorldLayers,
     renderLayers
   });
 

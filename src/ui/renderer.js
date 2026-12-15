@@ -24,7 +24,7 @@ function createDefaultSurfaceFactory(canvas) {
   };
 }
 
-function drawBackdropToContext(ctx, width, height) {
+function drawFallbackBackdrop(ctx, width, height) {
   const gradient = ctx.createRadialGradient(
     width * 0.5,
     height * 0.45,
@@ -129,7 +129,7 @@ export function createCanvasRenderer(canvas, optionsOrConfig = {}, legacyRenderL
     }
   });
 
-  if (options.includeDefaultBackdrop !== false) {
+  if (options.includeDefaultBackdrop !== false && !pipeline.hasLayer('default-backdrop')) {
     pipeline.register(
       'backdrop',
       ({ ctx: targetCtx }) => {
@@ -137,13 +137,13 @@ export function createCanvasRenderer(canvas, optionsOrConfig = {}, legacyRenderL
         const cachedCtx = cached?.getContext?.('2d');
         if (cached && cachedCtx) {
           if (!cached.__rendered) {
-            drawBackdropToContext(cachedCtx, logicalWidth, logicalHeight);
+            drawFallbackBackdrop(cachedCtx, logicalWidth, logicalHeight);
             cached.__rendered = true;
           }
           targetCtx.drawImage(cached, 0, 0, logicalWidth, logicalHeight);
           return;
         }
-        drawBackdropToContext(targetCtx, logicalWidth, logicalHeight);
+        drawFallbackBackdrop(targetCtx, logicalWidth, logicalHeight);
       },
       { id: 'default-backdrop', order: -100 }
     );
@@ -155,6 +155,18 @@ export function createCanvasRenderer(canvas, optionsOrConfig = {}, legacyRenderL
     }
   }
 
+  // Reusable frame context object avoids allocating a fresh object on every render().
+  const frameContext = {
+    ctx,
+    state: null,
+    alpha: 0,
+    elapsedSeconds: 0,
+    camera,
+    palette: PALETTE,
+    config,
+    surfaces
+  };
+
   function clear() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -163,17 +175,15 @@ export function createCanvasRenderer(canvas, optionsOrConfig = {}, legacyRenderL
   function render(stateSnapshot, alpha = 0) {
     clear();
 
-    const renderContext = Object.freeze({
-      ctx,
-      state: stateSnapshot,
-      alpha,
-      camera,
-      palette: PALETTE,
-      config,
-      surfaces
-    });
+    const baseElapsed = stateSnapshot?.time?.elapsedSeconds ?? 0;
+    const stepSeconds = config.fixedStepSeconds ?? GAME_CONFIG.fixedStepSeconds;
+    frameContext.state = stateSnapshot;
+    frameContext.alpha = alpha;
+    frameContext.elapsedSeconds = baseElapsed + alpha * stepSeconds;
 
-    for (const pass of pipeline.getOrderedPasses()) {
+    const passes = pipeline.getOrderedPasses();
+    for (let i = 0; i < passes.length; i += 1) {
+      const pass = passes[i];
       if (!pass.enabled || pass.callbacks.length === 0) {
         continue;
       }
@@ -183,13 +193,14 @@ export function createCanvasRenderer(canvas, optionsOrConfig = {}, legacyRenderL
           ? camera.getWorldMatrix(effectiveDpr)
           : camera.getScreenMatrix(effectiveDpr);
 
-      for (const draw of pass.callbacks) {
+      const callbacks = pass.callbacks;
+      for (let j = 0; j < callbacks.length; j += 1) {
         ctx.save();
         try {
           ctx.globalAlpha = 1;
           ctx.globalCompositeOperation = 'source-over';
           ctx.setTransform(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]);
-          draw(renderContext);
+          callbacks[j](frameContext);
         } finally {
           ctx.restore();
         }
@@ -201,6 +212,12 @@ export function createCanvasRenderer(canvas, optionsOrConfig = {}, legacyRenderL
     clear,
     render,
     resize: applyResolution,
+    registerLayer: pipeline.register,
+    removeLayer: pipeline.removeLayer,
+    setLayerEnabled: pipeline.setLayerEnabled,
+    isLayerEnabled: pipeline.isLayerEnabled,
+    hasLayer: pipeline.hasLayer,
+    getLayers: pipeline.getLayers,
     getContext: () => ctx,
     getCamera: () => camera,
     getPipeline: () => pipeline,
