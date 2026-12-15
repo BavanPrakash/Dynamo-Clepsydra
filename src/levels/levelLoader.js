@@ -69,6 +69,73 @@ function assertAllowedKeys(obj, allowedKeys, label) {
   }
 }
 
+function formatErrorMessage(err) {
+  if (err instanceof Error && typeof err.message === 'string' && err.message.length > 0) {
+    return err.message;
+  }
+  if (typeof err === 'string') {
+    return err;
+  }
+  if (err && typeof err === 'object' && typeof err.message === 'string' && err.message.length > 0) {
+    return err.message;
+  }
+  return String(err);
+}
+
+function transitionStateModeSafely(targetState, targetMode) {
+  if (!targetState || !targetMode) {
+    return;
+  }
+  const current = targetState.getMode();
+  if (current === targetMode) {
+    return;
+  }
+  if (current === GAME_MODES.BOOT && targetMode !== GAME_MODES.BOOT) {
+    targetState.setMode(GAME_MODES.READY);
+  }
+  const afterBoot = targetState.getMode();
+  if (afterBoot === targetMode) {
+    return;
+  }
+  if (targetMode === GAME_MODES.READY) {
+    if (
+      afterBoot === GAME_MODES.RUNNING ||
+      afterBoot === GAME_MODES.PAUSED ||
+      afterBoot === GAME_MODES.COMPLETE
+    ) {
+      targetState.setMode(GAME_MODES.READY);
+    }
+    return;
+  }
+  if (targetMode === GAME_MODES.RUNNING) {
+    if (
+      afterBoot === GAME_MODES.READY ||
+      afterBoot === GAME_MODES.PAUSED ||
+      afterBoot === GAME_MODES.COMPLETE
+    ) {
+      targetState.setMode(GAME_MODES.RUNNING);
+    }
+    return;
+  }
+  if (targetMode === GAME_MODES.PAUSED) {
+    if (afterBoot === GAME_MODES.COMPLETE) {
+      targetState.setMode(GAME_MODES.READY);
+    }
+    if (targetState.getMode() !== GAME_MODES.PAUSED) {
+      targetState.setMode(GAME_MODES.PAUSED);
+    }
+    return;
+  }
+  if (targetMode === GAME_MODES.COMPLETE) {
+    if (afterBoot === GAME_MODES.READY || afterBoot === GAME_MODES.PAUSED) {
+      targetState.setMode(GAME_MODES.RUNNING);
+    }
+    if (targetState.getMode() === GAME_MODES.RUNNING) {
+      targetState.setMode(GAME_MODES.COMPLETE);
+    }
+  }
+}
+
 function normalizeBounds(bounds, label) {
   if (bounds === null) {
     return null;
@@ -641,6 +708,7 @@ export function createLevelLoader({
         return targetLevel;
       } catch (loadError) {
         let rolledBack = false;
+        let rollbackError = null;
         if (previousLevel) {
           try {
             applyLevelToSystems(previousLevel, ctx);
@@ -648,24 +716,33 @@ export function createLevelLoader({
               progression.selectLevel(previousProgLevel, ctx);
             }
             state?.reset?.({ resetProgression: false });
-            if (game && resolveShouldStart('auto', previousMode)) {
-              game.start({ startLoop: wasLoopRunning });
-              if (previousMode === GAME_MODES.PAUSED) {
+            if (game) {
+              if (previousMode === GAME_MODES.RUNNING) {
+                game.start({ startLoop: wasLoopRunning });
+              } else if (previousMode === GAME_MODES.PAUSED) {
+                game.start({ startLoop: wasLoopRunning });
                 game.pause();
+              } else if (previousMode === GAME_MODES.COMPLETE) {
+                game.start({ startLoop: wasLoopRunning });
+                transitionStateModeSafely(state, GAME_MODES.COMPLETE);
               }
+            } else if (state) {
+              transitionStateModeSafely(state, previousMode);
             }
             game?.render?.(0);
             rolledBack = true;
-          } catch {
+          } catch (err) {
             rolledBack = false;
+            rollbackError = err;
           }
         }
 
         events?.emit('level:loadFailed', {
           levelNumber: targetLevel.number,
           levelId: targetLevel.id,
-          error: loadError?.message ?? String(loadError),
-          rolledBack
+          error: formatErrorMessage(loadError),
+          rolledBack,
+          rollbackError: rollbackError !== null ? formatErrorMessage(rollbackError) : null
         });
         throw loadError;
       }

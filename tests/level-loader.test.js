@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { GAME_CONFIG, GAME_MODES, createEventBus } from '../src/core/index.js';
+import {
+  GAME_CONFIG,
+  GAME_MODES,
+  createEventBus,
+  createGame,
+  createGameState
+} from '../src/core/index.js';
 import { createPlayer } from '../src/entities/index.js';
 import {
   createCameraFollowSystem,
@@ -780,4 +786,258 @@ test('loadLevel validates injected flywheel min/max bounds in preflight before s
 
     instance.destroy();
   });
+});
+
+test('LevelLoader rollback restores RUNNING, PAUSED, and COMPLETE modes for standalone state and game controller without duplicate loops', () => {
+  // 1. Standalone state (no game controller): RUNNING and PAUSED rollback
+  const events = createEventBus();
+  const state = createGameState(GAME_CONFIG, events);
+  state.setMode(GAME_MODES.READY);
+  state.setMode(GAME_MODES.RUNNING);
+
+  const player = createPlayer(GAME_CONFIG.player);
+  const waterVessels = createWaterVesselSystem({ events });
+  const siphons = createSiphonSystem({ waterVessels, events });
+  const realInteraction = createInteractionSystem({ player });
+  const gates = createGateSystem({ siphons, interaction: realInteraction, player, events });
+  const progression = createProgressionSystem({ state, events, storage: createMemoryStorage() });
+  progression.completeCurrentLevel();
+
+  let failStandalone = false;
+  const interactionProxy = {
+    ...realInteraction,
+    loadMany(entries, opts) {
+      if (failStandalone) {
+        failStandalone = false;
+        throw new Error('Standalone mid-load failure');
+      }
+      return realInteraction.loadMany(entries, opts);
+    }
+  };
+
+  const level1 = {
+    number: 1,
+    id: 'l1-standalone',
+    name: 'L1',
+    vessels: DEFAULT_DEMO_VESSELS,
+    siphons: DEFAULT_DEMO_SIPHONS,
+    gates: DEFAULT_DEMO_GATES,
+    interactables: DEFAULT_CHAMBER_INTERACTABLES,
+    puzzle: DEFAULT_DEMO_PUZZLE
+  };
+  const level2 = makeLevel2Definition();
+
+  const standaloneLoader = createLevelLoader({
+    levels: [level1, level2],
+    initialLevelNumber: 1,
+    state,
+    events,
+    progression,
+    player,
+    waterVessels,
+    siphons,
+    gates,
+    interaction: interactionProxy
+  });
+
+  standaloneLoader.loadLevel(1);
+  assert.equal(state.getMode(), GAME_MODES.RUNNING);
+
+  const standaloneFailures = [];
+  events.on('level:loadFailed', (p) => standaloneFailures.push(p));
+
+  failStandalone = true;
+  assert.throws(() => standaloneLoader.loadLevel(2), /Standalone mid-load failure/);
+  assert.equal(state.getMode(), GAME_MODES.RUNNING);
+  assert.equal(standaloneLoader.getCurrentLevel().number, 1);
+  assert.equal(standaloneFailures.length, 1);
+  assert.equal(standaloneFailures[0].rolledBack, true);
+  assert.equal(standaloneFailures[0].rollbackError, null);
+
+  // Switch standalone state to PAUSED and COMPLETE and verify valid rollback restoration
+  state.setMode(GAME_MODES.PAUSED);
+  failStandalone = true;
+  assert.throws(() => standaloneLoader.loadLevel(2), /Standalone mid-load failure/);
+  assert.equal(state.getMode(), GAME_MODES.PAUSED);
+
+  state.setMode(GAME_MODES.RUNNING);
+  state.setMode(GAME_MODES.COMPLETE);
+  failStandalone = true;
+  assert.throws(() => standaloneLoader.loadLevel(2), /Standalone mid-load failure/);
+  assert.equal(state.getMode(), GAME_MODES.COMPLETE);
+
+  // 2. Game-controller rollback from PAUSED mode with active loop tracks zero duplicate rAF chains
+  const gEvents = createEventBus();
+  const gState = createGameState(GAME_CONFIG, gEvents);
+  const gPlayer = createPlayer(GAME_CONFIG.player);
+  const gVessels = createWaterVesselSystem({ events: gEvents });
+  const gSiphons = createSiphonSystem({ waterVessels: gVessels, events: gEvents });
+  const gInteractionReal = createInteractionSystem({ player: gPlayer });
+  const gGates = createGateSystem({ siphons: gSiphons, interaction: gInteractionReal, player: gPlayer, events: gEvents });
+  const gProg = createProgressionSystem({ state: gState, events: gEvents, storage: createMemoryStorage() });
+  gProg.completeCurrentLevel();
+
+  let failGameLoad = false;
+  const gInteraction = {
+    ...gInteractionReal,
+    loadMany(entries, opts) {
+      if (failGameLoad) {
+        failGameLoad = false;
+        throw new Error('Paused game load failure');
+      }
+      return gInteractionReal.loadMany(entries, opts);
+    }
+  };
+
+  let scheduledCount = 0;
+  let cancelledCount = 0;
+  const mockScheduler = {
+    requestFrame() {
+      scheduledCount += 1;
+      return scheduledCount;
+    },
+    cancelFrame() {
+      cancelledCount += 1;
+    },
+    now: () => 0
+  };
+
+  const game = createGame({
+    config: GAME_CONFIG,
+    events: gEvents,
+    state: gState,
+    systems: [gVessels, gSiphons, gInteractionReal, gGates, gProg],
+    scheduler: mockScheduler
+  });
+
+  const gLoader = createLevelLoader({
+    levels: [level1, level2],
+    initialLevelNumber: 1,
+    game,
+    state: gState,
+    events: gEvents,
+    progression: gProg,
+    player: gPlayer,
+    waterVessels: gVessels,
+    siphons: gSiphons,
+    gates: gGates,
+    interaction: gInteraction
+  });
+
+  gLoader.loadLevel(1);
+  game.start({ startLoop: true });
+  assert.equal(game.isLoopRunning(), true);
+  assert.equal(scheduledCount, 1);
+
+  game.pause();
+  assert.equal(gState.getMode(), GAME_MODES.PAUSED);
+
+  failGameLoad = true;
+  assert.throws(() => gLoader.loadLevel(2), /Paused game load failure/);
+
+  assert.equal(gState.getMode(), GAME_MODES.PAUSED);
+  assert.equal(game.isLoopRunning(), true);
+  // stop() cancelled initial loop (1), rollback start() scheduled 1 replacement loop (total 2 scheduled, 1 cancelled -> 1 live)
+  assert.equal(cancelledCount, 1);
+  assert.equal(scheduledCount, 2);
+  assert.equal(gLoader.getCurrentLevel().number, 1);
+  game.destroy();
+});
+
+test('LevelLoader reports rolledBack: false and rollbackError details while rethrowing original error (including non-Error values)', () => {
+  const events = createEventBus();
+  const state = createGameState(GAME_CONFIG, events);
+  state.setMode(GAME_MODES.READY);
+  state.setMode(GAME_MODES.RUNNING);
+
+  const player = createPlayer(GAME_CONFIG.player);
+  const waterVessels = createWaterVesselSystem({ events });
+  const siphons = createSiphonSystem({ waterVessels, events });
+  const realInteraction = createInteractionSystem({ player });
+  const gates = createGateSystem({ siphons, interaction: realInteraction, player, events });
+  const progression = createProgressionSystem({ state, events, storage: createMemoryStorage() });
+  progression.completeCurrentLevel();
+
+  let stepMode = 'normal';
+  const throwingInteraction = {
+    ...realInteraction,
+    loadMany(entries, opts) {
+      if (stepMode === 'fail-both') {
+        stepMode = 'fail-rollback';
+        throw new Error('Primary level-2 load error');
+      }
+      if (stepMode === 'fail-rollback') {
+        throw new Error('Secondary rollback error');
+      }
+      if (stepMode === 'non-error-both') {
+        stepMode = 'non-error-rollback';
+        // eslint-disable-next-line no-throw-literal
+        throw 'Primary string failure';
+      }
+      if (stepMode === 'non-error-rollback') {
+        // eslint-disable-next-line no-throw-literal
+        throw { message: 'Rollback object failure' };
+      }
+      return realInteraction.loadMany(entries, opts);
+    }
+  };
+
+  const level1 = {
+    number: 1,
+    id: 'l1-double-fail',
+    name: 'L1',
+    vessels: DEFAULT_DEMO_VESSELS,
+    siphons: DEFAULT_DEMO_SIPHONS,
+    gates: DEFAULT_DEMO_GATES,
+    interactables: DEFAULT_CHAMBER_INTERACTABLES,
+    puzzle: DEFAULT_DEMO_PUZZLE
+  };
+  const level2 = makeLevel2Definition();
+
+  const loader = createLevelLoader({
+    levels: [level1, level2],
+    initialLevelNumber: 1,
+    state,
+    events,
+    progression,
+    player,
+    waterVessels,
+    siphons,
+    gates,
+    interaction: throwingInteraction
+  });
+
+  loader.loadLevel(1);
+  const failures = [];
+  events.on('level:loadFailed', (p) => failures.push(p));
+
+  // 1. Standard Error primary + Error rollback failure
+  stepMode = 'fail-both';
+  let caughtPrimary = null;
+  try {
+    loader.loadLevel(2);
+  } catch (err) {
+    caughtPrimary = err;
+  }
+  assert.ok(caughtPrimary instanceof Error);
+  assert.equal(caughtPrimary.message, 'Primary level-2 load error');
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].rolledBack, false);
+  assert.equal(failures[0].error, 'Primary level-2 load error');
+  assert.equal(failures[0].rollbackError, 'Secondary rollback error');
+  assert.equal(loader.getCurrentLevel().number, 1);
+
+  // 2. Non-Error primary + object rollback failure handled safely without masking original thrown value
+  stepMode = 'non-error-both';
+  let caughtNonError = null;
+  try {
+    loader.loadLevel(2);
+  } catch (err) {
+    caughtNonError = err;
+  }
+  assert.equal(caughtNonError, 'Primary string failure');
+  assert.equal(failures.length, 2);
+  assert.equal(failures[1].rolledBack, false);
+  assert.equal(failures[1].error, 'Primary string failure');
+  assert.equal(failures[1].rollbackError, 'Rollback object failure');
 });
