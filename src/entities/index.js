@@ -1,8 +1,10 @@
 /**
  * Entities module namespace.
- * Reserved for player, trailing shadow, flywheel, gates, and vessels.
+ * Exports player entity factory while keeping placeholder metadata intact.
  */
 export const ENTITIES_LAYER = Object.freeze({
   name: 'entities',
   status: 'foundation'
 });
+
+export { createPlayer } from './player.js';

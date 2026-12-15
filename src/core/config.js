@@ -1,6 +1,6 @@
 /**
  * Core foundational project metadata, loop timing defaults, display bounds,
- * and declarative input bindings. Gameplay mechanics and level data are excluded.
+ * player/collision/camera defaults, and declarative input bindings.
  */
 export const INPUT_BINDINGS = Object.freeze({
   moveUp: Object.freeze(['KeyW', 'ArrowUp']),
@@ -11,6 +11,49 @@ export const INPUT_BINDINGS = Object.freeze({
   interactGate: Object.freeze(['KeyE', 'Enter']),
   pause: Object.freeze(['Escape', 'KeyP']),
   restart: Object.freeze(['KeyR'])
+});
+
+export const PLAYER_CONFIG = Object.freeze({
+  width: 24,
+  height: 24,
+  speed: 220,
+  spawnX: 480,
+  spawnY: 405,
+  animationSpeed: 8
+});
+
+export const WORLD_CONFIG = Object.freeze({
+  bounds: Object.freeze({
+    minX: 56,
+    minY: 44,
+    maxX: 904,
+    maxY: 496
+  }),
+  obstacles: Object.freeze([
+    // Four corner stone pillars (matching src/ui/layers/environment.js).
+    Object.freeze({ id: 'pillar-nw', x: 114, y: 84, width: 36, height: 36 }),
+    Object.freeze({ id: 'pillar-ne', x: 810, y: 84, width: 36, height: 36 }),
+    Object.freeze({ id: 'pillar-sw', x: 114, y: 420, width: 36, height: 36 }),
+    Object.freeze({ id: 'pillar-se', x: 810, y: 420, width: 36, height: 36 }),
+    // Central sunken turbine housing (matching radius ~48-51 center ring).
+    Object.freeze({ id: 'turbine-core', x: 436, y: 226, width: 88, height: 88 })
+  ])
+});
+
+export const COLLISION_CONFIG = Object.freeze({
+  mode: 'axis-separated',
+  epsilon: 1e-6
+});
+
+export const CAMERA_FOLLOW_CONFIG = Object.freeze({
+  enabled: true,
+  smoothing: 10,
+  worldBounds: Object.freeze({
+    minX: 0,
+    minY: 0,
+    maxX: 960,
+    maxY: 540
+  })
 });
 
 export const GAME_CONFIG = Object.freeze({
@@ -26,5 +69,9 @@ export const GAME_CONFIG = Object.freeze({
   fixedStepSeconds: 1 / 60,
   maxDeltaSeconds: 0.05,
   initialMode: 'boot',
-  inputBindings: INPUT_BINDINGS
+  inputBindings: INPUT_BINDINGS,
+  player: PLAYER_CONFIG,
+  world: WORLD_CONFIG,
+  collision: COLLISION_CONFIG,
+  cameraFollow: CAMERA_FOLLOW_CONFIG
 });

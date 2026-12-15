@@ -5,6 +5,7 @@ import {
   createForegroundLayer,
   createLightingLayer
 } from './atmosphere.js';
+import { createPlayerLayer } from './player.js';
 
 export {
   createBackgroundLayer,
@@ -13,7 +14,8 @@ export {
   createMachineryLayer,
   createLightingLayer,
   createAtmosphereLayer,
-  createForegroundLayer
+  createForegroundLayer,
+  createPlayerLayer
 };
 
 /**

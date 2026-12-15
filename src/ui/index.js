@@ -18,5 +18,6 @@ export {
   createLightingLayer,
   createAtmosphereLayer,
   createForegroundLayer,
+  createPlayerLayer,
   registerIndustrialWorldLayers
 } from './layers/index.js';
