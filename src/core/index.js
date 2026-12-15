@@ -12,7 +12,8 @@ export {
   SIPHON_CONFIG,
   GATE_CONFIG,
   PUZZLE_CONFIG,
-  SHADOW_CONFIG
+  SHADOW_CONFIG,
+  TORQUE_CONFIG
 } from './config.js';
 export { createEventBus } from './events.js';
 export { GAME_MODES, createGameState } from './state.js';

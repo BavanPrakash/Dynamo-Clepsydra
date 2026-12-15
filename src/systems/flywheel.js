@@ -52,6 +52,7 @@ export function createFlywheelSystem({
 
   let energy = initialEnergy;
   let charging = false;
+  let chargingLocked = false;
   let holdingInput = false;
   let lastChargingState = false;
   let fullyCharged = energy >= maxEnergy;
@@ -80,6 +81,7 @@ export function createFlywheelSystem({
       progress,
       percentage: Math.round(progress * 100),
       charging,
+      chargingLocked,
       holdingInput,
       fullyCharged,
       wasCharging: lastChargingState,
@@ -93,7 +95,7 @@ export function createFlywheelSystem({
   }
 
   function startCharging(ctxOverride = lastContext) {
-    if (charging || energy >= maxEnergy) {
+    if (chargingLocked || charging || energy >= maxEnergy) {
       return false;
     }
 
@@ -268,9 +270,24 @@ export function createFlywheelSystem({
     };
   }
 
+  function setChargingLocked(nextLocked, ctxOverride = lastContext) {
+    const resolved = Boolean(nextLocked);
+    if (resolved === chargingLocked) {
+      return false;
+    }
+    chargingLocked = resolved;
+    if (chargingLocked && charging) {
+      stopCharging(ctxOverride, 'locked');
+      return true;
+    }
+    syncSlice(ctxOverride);
+    return true;
+  }
+
   function reset(ctxOverride = lastContext) {
     lastChargingState = charging;
     charging = false;
+    chargingLocked = false;
     holdingInput = false;
     energy = initialEnergy;
     fullyCharged = energy >= maxEnergy;
@@ -301,6 +318,8 @@ export function createFlywheelSystem({
     destroy,
     startCharging,
     stopCharging,
+    setChargingLocked,
+    isChargingLocked: () => chargingLocked,
     consumeEnergy,
     reset,
     getEnergy: () => energy,

@@ -142,6 +142,24 @@ export const SHADOW_CONFIG = Object.freeze({
   height: PLAYER_CONFIG.height
 });
 
+export const TORQUE_CONFIG = Object.freeze({
+  enabled: false,
+  minInstability: 0,
+  maxInstability: 100,
+  warningThreshold: 65,
+  criticalThreshold: 100,
+  baseAccumulationRate: 28,
+  highEnergyMultiplier: 1.35,
+  highEnergyThreshold: 0.75,
+  decayRatePerSecond: 18,
+  spikeEnergyDrain: 15,
+  disruptionDurationSeconds: 0.35,
+  cooldownDurationSeconds: 1.5,
+  postSpikeInstability: 20,
+  cameraShakeIntensity: 5,
+  cameraShakeDuration: 0.25
+});
+
 export const GAME_CONFIG = Object.freeze({
   id: 'dynamo-clepsydra',
   title: 'Dynamo Clepsydra',
@@ -167,5 +185,6 @@ export const GAME_CONFIG = Object.freeze({
   siphon: SIPHON_CONFIG,
   gate: GATE_CONFIG,
   puzzle: PUZZLE_CONFIG,
-  shadow: SHADOW_CONFIG
+  shadow: SHADOW_CONFIG,
+  torque: TORQUE_CONFIG
 });

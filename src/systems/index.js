@@ -23,3 +23,4 @@ export {
   createPuzzleSystem
 } from './puzzle.js';
 export { createShadowSystem } from './shadow.js';
+export { TORQUE_STATES, createTorqueSystem } from './torque.js';
