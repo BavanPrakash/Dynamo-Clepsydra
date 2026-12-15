@@ -6,7 +6,8 @@ export {
   COLLISION_CONFIG,
   CAMERA_FOLLOW_CONFIG,
   INTERACTION_CONFIG,
-  FLYWHEEL_CONFIG
+  FLYWHEEL_CONFIG,
+  ENERGY_CONFIG
 } from './config.js';
 export { createEventBus } from './events.js';
 export { GAME_MODES, createGameState } from './state.js';

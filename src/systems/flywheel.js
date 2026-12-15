@@ -206,6 +206,68 @@ export function createFlywheelSystem({
     syncSlice(ctx);
   }
 
+  function consumeEnergy(
+    amount,
+    { stopChargingIfActive = true, ctx: ctxOverride = lastContext } = {}
+  ) {
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
+      return {
+        success: false,
+        consumed: 0,
+        previousEnergy: energy,
+        currentEnergy: energy,
+        reason: 'invalid-amount'
+      };
+    }
+
+    if (amount === 0) {
+      return {
+        success: true,
+        consumed: 0,
+        previousEnergy: energy,
+        currentEnergy: energy,
+        reason: 'zero-amount'
+      };
+    }
+
+    if (energy - amount < minEnergy) {
+      return {
+        success: false,
+        consumed: 0,
+        previousEnergy: energy,
+        currentEnergy: energy,
+        reason: 'insufficient-energy'
+      };
+    }
+
+    if (stopChargingIfActive && charging) {
+      stopCharging(ctxOverride, 'consumed');
+    }
+
+    const previousEnergy = energy;
+    energy = Math.max(minEnergy, energy - amount);
+    fullyCharged = energy >= maxEnergy;
+    if (!fullyCharged) {
+      fullEmittedForCycle = false;
+    }
+
+    resolveEvents(ctxOverride)?.emit('flywheel:energyChanged', {
+      previousEnergy,
+      currentEnergy: energy,
+      maxEnergy,
+      minEnergy,
+      progress: getProgress()
+    });
+    syncSlice(ctxOverride);
+
+    return {
+      success: true,
+      consumed: previousEnergy - energy,
+      previousEnergy,
+      currentEnergy: energy
+    };
+  }
+
   function reset(ctxOverride = lastContext) {
     lastChargingState = charging;
     charging = false;
@@ -239,8 +301,11 @@ export function createFlywheelSystem({
     destroy,
     startCharging,
     stopCharging,
+    consumeEnergy,
     reset,
     getEnergy: () => energy,
+    getMinEnergy: () => minEnergy,
+    getMaxEnergy: () => maxEnergy,
     getSnapshot
   });
 }

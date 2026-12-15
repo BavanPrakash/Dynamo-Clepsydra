@@ -12,6 +12,7 @@ import { LEVELS_LAYER } from './levels/index.js';
 import {
   SYSTEMS_LAYER,
   createCameraFollowSystem,
+  createEnergyManager,
   createFlywheelSystem,
   createInteractionSystem,
   createMovementSystem
@@ -119,11 +120,13 @@ export function bootstrapGame({
   includePlayer = true,
   includeInteraction = true,
   includeFlywheel = true,
+  includeEnergyManager = true,
   worldLayerOptions = {},
   playerLayerOptions = {},
   interactionLayerOptions = {},
   flywheelOptions = {},
-  flywheelHudOptions = {}
+  flywheelHudOptions = {},
+  energyManagerOptions = {}
 } = {}) {
   if (!doc || !win) {
     return null;
@@ -160,6 +163,15 @@ export function bootstrapGame({
         ...flywheelOptions
       })
     : null;
+  const energyManager =
+    flywheel && includeEnergyManager
+      ? createEnergyManager({
+          flywheel,
+          config: GAME_CONFIG.energy,
+          events,
+          ...energyManagerOptions
+        })
+      : null;
 
   if (includeWorldLayers) {
     registerIndustrialWorldLayers(pipeline, worldLayerOptions);
@@ -219,6 +231,9 @@ export function bootstrapGame({
   if (flywheel && !systems.some((system) => system?.name === 'flywheel')) {
     engineSystems.push(flywheel);
   }
+  if (energyManager && !systems.some((system) => system?.name === 'energy')) {
+    engineSystems.push(energyManager);
+  }
   if (!systems.some((system) => system?.name === 'camera')) {
     engineSystems.push(
       includePlayer
@@ -269,6 +284,7 @@ export function bootstrapGame({
     player,
     interaction,
     flywheel,
+    energyManager,
     destroy
   });
 }

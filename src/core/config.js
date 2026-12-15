@@ -78,6 +78,15 @@ export const FLYWHEEL_CONFIG = Object.freeze({
   pulseFrequency: 5
 });
 
+export const ENERGY_CONFIG = Object.freeze({
+  minEnergy: FLYWHEEL_CONFIG.minEnergy,
+  maxEnergy: FLYWHEEL_CONFIG.maxEnergy,
+  minConsumptionAmount: 0,
+  lowEnergyThresholdRatio: 0.2,
+  stopChargingOnConsume: true,
+  feedbackDurationSeconds: 0.35
+});
+
 export const GAME_CONFIG = Object.freeze({
   id: 'dynamo-clepsydra',
   title: 'Dynamo Clepsydra',
@@ -97,5 +106,6 @@ export const GAME_CONFIG = Object.freeze({
   collision: COLLISION_CONFIG,
   cameraFollow: CAMERA_FOLLOW_CONFIG,
   interaction: INTERACTION_CONFIG,
-  flywheel: FLYWHEEL_CONFIG
+  flywheel: FLYWHEEL_CONFIG,
+  energy: ENERGY_CONFIG
 });

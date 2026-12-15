@@ -12,3 +12,4 @@ export { createMovementSystem } from './movement.js';
 export { createCameraFollowSystem } from './cameraFollow.js';
 export { createInteractionSystem } from './interaction.js';
 export { createFlywheelSystem } from './flywheel.js';
+export { createEnergyManager } from './energyManager.js';
