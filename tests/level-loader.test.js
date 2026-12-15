@@ -1220,3 +1220,258 @@ test('headless loadLevel without progression or state supports enforceProgressio
   assert.equal(loaded.number, 3);
   assert.equal(loader.getCurrentLevel().number, 3);
 });
+
+test('normalizeLevelDefinition validates puzzle entity cross-references across condition types, gate interactables, optional objectives, and failureConditions', () => {
+  function makeLevelWithPuzzle(puzzle) {
+    return {
+      number: 2,
+      id: 'xref-level-2',
+      name: 'Cross-Reference Vault',
+      vessels: [
+        { id: 'v-east', x: 300, y: 200, currentLevel: 80, targetLevel: 50 },
+        { id: 'v-west', x: 600, y: 200, currentLevel: 20, targetLevel: 50 }
+      ],
+      siphons: [
+        { id: 's-main', sourceId: 'v-east', destinationId: 'v-west', flowRate: 10, enabled: false }
+      ],
+      gates: [
+        { id: 'g-main', x: 450, y: 200, siphonIds: ['s-main'], open: false, enabled: true }
+      ],
+      interactables: [
+        { id: 'panel-aux', x: 480, y: 360, range: 64, name: 'Aux Panel', prompt: 'Inspect' }
+      ],
+      puzzle
+    };
+  }
+
+  // Valid references covering vessels, siphons, gates, explicit + gate-generated interactables, and entity-less conditions
+  const validNormalized = normalizeLevelDefinition(
+    makeLevelWithPuzzle({
+      id: 'valid-xref-puzzle',
+      objectives: [
+        {
+          id: 'obj-vessels-and-energy',
+          conditionMode: 'all',
+          conditions: [
+            { type: 'vesselLevel', vesselId: 'v-east', minLevel: 40 },
+            { type: 'vesselSynchronized', vesselId: 'v-west' },
+            { type: 'vesselSynchronized', vesselIds: ['v-east', 'v-west'] },
+            { type: 'allVesselsSynchronized' },
+            { type: 'allVesselsSynchronized', vesselIds: ['v-east', 'v-west'] },
+            { type: 'flywheelEnergy', minEnergy: 10 },
+            { type: 'playerInZone', x: 480, y: 270, radius: 40 },
+            { type: 'torqueInstability', operator: '<=', value: 80 },
+            { type: 'torqueState', value: 'normal' },
+            { type: 'torqueSpikeCount', operator: '<=', value: 1 },
+            { type: 'torqueRecovered', minCount: 1 },
+            { type: 'custom', predicate: () => true }
+          ]
+        },
+        {
+          id: 'obj-siphons-gates-interactables',
+          required: false,
+          dependsOn: ['obj-vessels-and-energy'],
+          conditionMode: 'any',
+          conditions: [
+            { type: 'siphonEnabled', siphonId: 's-main', enabled: true },
+            { type: 'siphonState', siphonId: 's-main', state: 'flowing' },
+            { type: 'gateState', gateId: 'g-main', open: true },
+            { type: 'interactionTriggered', interactableId: 'panel-aux' },
+            { type: 'interactionTriggered', interactableId: 'gate:g-main' }
+          ]
+        }
+      ],
+      failureConditions: [
+        { type: 'shadowCaught' },
+        { type: 'torqueSpikeLimit', value: 3 }
+      ]
+    })
+  );
+  assert.equal(validNormalized.puzzle.id, 'valid-xref-puzzle');
+
+  // Entity-less conditions remain valid even when a level defines zero entities
+  const entityless = normalizeLevelDefinition({
+    number: 1,
+    id: 'entityless-ok',
+    vessels: [],
+    siphons: [],
+    gates: [],
+    interactables: [],
+    puzzle: {
+      id: 'entityless-puzzle',
+      objectives: [
+        {
+          id: 'charge-only',
+          conditions: [
+            { type: 'flywheelEnergy', minEnergy: 20 },
+            { type: 'allVesselsSynchronized' },
+            { type: 'playerInZone', x: 100, y: 100, width: 50, height: 50 }
+          ]
+        }
+      ],
+      failureConditions: [{ type: 'shadowCaught' }, { type: 'torqueSpikeLimit', value: 2 }]
+    }
+  });
+  assert.equal(entityless.puzzle.id, 'entityless-puzzle');
+
+  // Invalid references across each supported condition type (and inside optional/failureConditions)
+  const invalidCases = [
+    {
+      desc: 'vesselLevel missing vesselId',
+      puzzle: {
+        id: 'bad-vessel-level',
+        objectives: [{ id: 'o1', conditions: [{ type: 'vesselLevel', vesselId: 'missing-v', minLevel: 10 }] }]
+      },
+      pattern: /"vesselLevel".*missing vessel "missing-v"/
+    },
+    {
+      desc: 'vesselSynchronized missing vesselId',
+      puzzle: {
+        id: 'bad-vessel-sync-single',
+        objectives: [{ id: 'o1', conditions: [{ type: 'vesselSynchronized', vesselId: 'ghost-v' }] }]
+      },
+      pattern: /"vesselSynchronized".*missing vessel "ghost-v"/
+    },
+    {
+      desc: 'vesselSynchronized missing entry in vesselIds',
+      puzzle: {
+        id: 'bad-vessel-sync-list',
+        objectives: [
+          { id: 'o1', conditions: [{ type: 'vesselSynchronized', vesselIds: ['v-east', 'unknown-v'] }] }
+        ]
+      },
+      pattern: /"vesselSynchronized".*missing vessel "unknown-v"/
+    },
+    {
+      desc: 'allVesselsSynchronized missing explicit vesselId in vesselIds',
+      puzzle: {
+        id: 'bad-all-vessels-list',
+        objectives: [
+          {
+            id: 'o1',
+            required: false,
+            conditions: [{ type: 'allVesselsSynchronized', vesselIds: ['v-east', 'missing-all-v'] }]
+          }
+        ]
+      },
+      pattern: /"allVesselsSynchronized".*missing vessel "missing-all-v"/
+    },
+    {
+      desc: 'siphonEnabled missing siphonId',
+      puzzle: {
+        id: 'bad-siphon-enabled',
+        objectives: [{ id: 'o1', conditions: [{ type: 'siphonEnabled', siphonId: 'missing-siphon' }] }]
+      },
+      pattern: /"siphonEnabled".*missing siphon "missing-siphon"/
+    },
+    {
+      desc: 'siphonState missing siphonId',
+      puzzle: {
+        id: 'bad-siphon-state',
+        objectives: [
+          { id: 'o1', conditions: [{ type: 'siphonState', siphonId: 'bad-siphon-state-id', state: 'flowing' }] }
+        ]
+      },
+      pattern: /"siphonState".*missing siphon "bad-siphon-state-id"/
+    },
+    {
+      desc: 'gateState missing gateId',
+      puzzle: {
+        id: 'bad-gate-state',
+        objectives: [{ id: 'o1', conditions: [{ type: 'gateState', gateId: 'missing-gate', open: true }] }]
+      },
+      pattern: /"gateState".*missing gate "missing-gate"/
+    },
+    {
+      desc: 'interactionTriggered missing explicit interactableId',
+      puzzle: {
+        id: 'bad-interaction-explicit',
+        objectives: [
+          { id: 'o1', conditions: [{ type: 'interactionTriggered', interactableId: 'missing-panel' }] }
+        ]
+      },
+      pattern: /"interactionTriggered".*missing interactable "missing-panel"/
+    },
+    {
+      desc: 'interactionTriggered missing gate-generated interactableId',
+      puzzle: {
+        id: 'bad-interaction-gate',
+        objectives: [
+          { id: 'o1', conditions: [{ type: 'interactionTriggered', interactableId: 'gate:missing-gate' }] }
+        ]
+      },
+      pattern: /"interactionTriggered".*missing interactable "gate:missing-gate"/
+    },
+    {
+      desc: 'failureConditions missing gate reference',
+      puzzle: {
+        id: 'bad-failure-ref',
+        objectives: [{ id: 'o1', conditions: [{ type: 'flywheelEnergy', minEnergy: 10 }] }],
+        failureConditions: [{ type: 'gateState', gateId: 'nonexistent-fail-gate', open: false }]
+      },
+      pattern: /"gateState".*missing gate "nonexistent-fail-gate"/
+    }
+  ];
+
+  for (let i = 0; i < invalidCases.length; i += 1) {
+    const testCase = invalidCases[i];
+    assert.throws(
+      () => normalizeLevelDefinition(makeLevelWithPuzzle(testCase.puzzle)),
+      testCase.pattern,
+      `Expected rejection for: ${testCase.desc}`
+    );
+  }
+});
+
+test('loadLevel rejects invalid puzzle entity cross-references in preflight before stopping game or mutating live chamber state', () => {
+  const { fakeDoc, fakeWin } = createFakeDomEnv();
+  const storage = createMemoryStorage();
+  storage.setItem(
+    'dynamo-clepsydra:progression',
+    JSON.stringify({ version: 1, unlockedLevel: 2, completedLevels: [1] })
+  );
+
+  withMockRaf(() => {
+    const instance = bootstrapGame({
+      doc: fakeDoc,
+      win: fakeWin,
+      progressionOptions: { storage }
+    });
+
+    const lifecycleEvents = [];
+    instance.events.on('game:stopped', () => lifecycleEvents.push('game:stopped'));
+    instance.events.on('vessel:removed', () => lifecycleEvents.push('vessel:removed'));
+    instance.events.on('siphon:removed', () => lifecycleEvents.push('siphon:removed'));
+    instance.events.on('gate:removed', () => lifecycleEvents.push('gate:removed'));
+    instance.events.on('puzzle:loaded', () => lifecycleEvents.push('puzzle:loaded'));
+
+    const invalidLevel2 = {
+      ...makeLevel2Definition(),
+      puzzle: {
+        id: 'level-2-bad-xref',
+        objectives: [
+          {
+            id: 'open-missing-gate',
+            conditions: [{ type: 'gateState', gateId: 'does-not-exist', open: true }]
+          }
+        ]
+      }
+    };
+
+    assert.throws(
+      () => instance.loadLevel(invalidLevel2),
+      /"gateState".*missing gate "does-not-exist"/
+    );
+
+    // Zero preflight leakage or live mutations occurred
+    assert.deepEqual(lifecycleEvents, []);
+    assert.equal(instance.game.getState().mode, GAME_MODES.RUNNING);
+    assert.equal(instance.levelLoader.getCurrentLevel().number, 1);
+    assert.equal(instance.progression.getSnapshot().currentLevel, 1);
+    assert.equal(instance.waterVessels.has('demo-vessel-west'), true);
+    assert.equal(instance.gates.has('demo-gate-upper'), true);
+    assert.equal(instance.puzzle.getSnapshot().id, DEFAULT_DEMO_PUZZLE.id);
+
+    instance.destroy();
+  });
+});

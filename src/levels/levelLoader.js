@@ -232,6 +232,147 @@ function validateTorqueOptions(rawTorque) {
   return Object.freeze({ ...rawTorque, enabled: validated.enabled });
 }
 
+function assertEntityExists(id, idSet, entityLabel, conditionType, contextLabel, levelId) {
+  assertNonEmptyString(
+    id,
+    `Puzzle condition "${conditionType}" in ${contextLabel} of level "${levelId}" ${entityLabel} id`
+  );
+  if (!idSet.has(id)) {
+    throw new Error(
+      `Puzzle condition "${conditionType}" in ${contextLabel} of level "${levelId}" references missing ${entityLabel} "${id}".`
+    );
+  }
+}
+
+function assertEntityIdList(ids, idSet, entityLabel, conditionType, contextLabel, levelId) {
+  if (!Array.isArray(ids) || ids.length === 0) {
+    throw new TypeError(
+      `Puzzle condition "${conditionType}" in ${contextLabel} of level "${levelId}" ${entityLabel}Ids must be a non-empty array.`
+    );
+  }
+  for (let i = 0; i < ids.length; i += 1) {
+    assertEntityExists(ids[i], idSet, entityLabel, conditionType, contextLabel, levelId);
+  }
+}
+
+function validateConditionEntityReferences(condition, contextLabel, levelId, registryIds) {
+  switch (condition.type) {
+    case 'vesselLevel':
+      assertEntityExists(
+        condition.vesselId,
+        registryIds.vesselIds,
+        'vessel',
+        condition.type,
+        contextLabel,
+        levelId
+      );
+      break;
+    case 'vesselSynchronized':
+      if (condition.vesselIds === undefined && condition.vesselId === undefined) {
+        throw new TypeError(
+          `Puzzle condition "${condition.type}" in ${contextLabel} of level "${levelId}" requires vesselId or vesselIds.`
+        );
+      }
+      if (condition.vesselIds !== undefined) {
+        assertEntityIdList(
+          condition.vesselIds,
+          registryIds.vesselIds,
+          'vessel',
+          condition.type,
+          contextLabel,
+          levelId
+        );
+      }
+      if (condition.vesselId !== undefined) {
+        assertEntityExists(
+          condition.vesselId,
+          registryIds.vesselIds,
+          'vessel',
+          condition.type,
+          contextLabel,
+          levelId
+        );
+      }
+      break;
+    case 'allVesselsSynchronized':
+      if (condition.vesselIds !== undefined && condition.vesselIds !== null) {
+        assertEntityIdList(
+          condition.vesselIds,
+          registryIds.vesselIds,
+          'vessel',
+          condition.type,
+          contextLabel,
+          levelId
+        );
+      }
+      break;
+    case 'siphonEnabled':
+    case 'siphonState':
+      assertEntityExists(
+        condition.siphonId,
+        registryIds.siphonIds,
+        'siphon',
+        condition.type,
+        contextLabel,
+        levelId
+      );
+      break;
+    case 'gateState':
+      assertEntityExists(
+        condition.gateId,
+        registryIds.gateIds,
+        'gate',
+        condition.type,
+        contextLabel,
+        levelId
+      );
+      break;
+    case 'interactionTriggered':
+      assertEntityExists(
+        condition.interactableId,
+        registryIds.interactableIds,
+        'interactable',
+        condition.type,
+        contextLabel,
+        levelId
+      );
+      break;
+    default:
+      break;
+  }
+
+  if (Array.isArray(condition.conditions)) {
+    for (let i = 0; i < condition.conditions.length; i += 1) {
+      validateConditionEntityReferences(
+        condition.conditions[i],
+        contextLabel,
+        levelId,
+        registryIds
+      );
+    }
+  }
+}
+
+function validatePuzzleEntityReferences(normalizedPuzzle, levelId, registryIds) {
+  const { objectives, failureConditions } = normalizedPuzzle;
+  for (let i = 0; i < objectives.length; i += 1) {
+    const obj = objectives[i];
+    const contextLabel = `objective "${obj.id}"`;
+    for (let j = 0; j < obj.conditions.length; j += 1) {
+      validateConditionEntityReferences(obj.conditions[j], contextLabel, levelId, registryIds);
+    }
+  }
+  for (let i = 0; i < failureConditions.length; i += 1) {
+    const contextLabel = `failureConditions[${i}]`;
+    validateConditionEntityReferences(
+      failureConditions[i],
+      contextLabel,
+      levelId,
+      registryIds
+    );
+  }
+}
+
 function validateRegistryPayloads(level) {
   const vesselIds = new Set();
   for (let i = 0; i < level.vessels.length; i += 1) {
@@ -305,7 +446,21 @@ function validateRegistryPayloads(level) {
   }
 
   if (level.puzzle !== null) {
-    normalizePuzzleDefinition(level.puzzle, DEFAULT_CONDITION_EVALUATORS, PUZZLE_CONFIG);
+    const normalizedPuzzle = normalizePuzzleDefinition(
+      level.puzzle,
+      DEFAULT_CONDITION_EVALUATORS,
+      PUZZLE_CONFIG
+    );
+    const effectiveInteractableIds = new Set(interactableIds);
+    for (const gid of gateIds) {
+      effectiveInteractableIds.add(`gate:${gid}`);
+    }
+    validatePuzzleEntityReferences(normalizedPuzzle, level.id, {
+      vesselIds,
+      siphonIds,
+      gateIds,
+      interactableIds: effectiveInteractableIds
+    });
   }
 }
 
