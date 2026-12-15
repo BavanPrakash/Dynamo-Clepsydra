@@ -15,3 +15,4 @@ export { createFlywheelSystem } from './flywheel.js';
 export { createEnergyManager } from './energyManager.js';
 export { createWaterVesselSystem } from './waterVessel.js';
 export { createSiphonSystem } from './siphon.js';
+export { createGateSystem } from './gate.js';

@@ -9,7 +9,8 @@ export {
   FLYWHEEL_CONFIG,
   ENERGY_CONFIG,
   WATER_VESSEL_CONFIG,
-  SIPHON_CONFIG
+  SIPHON_CONFIG,
+  GATE_CONFIG
 } from './config.js';
 export { createEventBus } from './events.js';
 export { GAME_MODES, createGameState } from './state.js';

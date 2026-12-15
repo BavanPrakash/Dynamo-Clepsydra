@@ -14,6 +14,7 @@ import {
   createCameraFollowSystem,
   createEnergyManager,
   createFlywheelSystem,
+  createGateSystem,
   createInteractionSystem,
   createMovementSystem,
   createSiphonSystem,
@@ -23,6 +24,7 @@ import {
   UI_LAYER,
   createCanvasRenderer,
   createFlywheelHudLayer,
+  createGateLayer,
   createInteractionHighlightLayer,
   createInteractionPromptLayer,
   createPlayerLayer,
@@ -142,6 +144,29 @@ const DEFAULT_DEMO_SIPHONS = Object.freeze([
   })
 ]);
 
+const DEFAULT_DEMO_GATES = Object.freeze([
+  Object.freeze({
+    id: 'demo-gate-upper',
+    name: 'Upper Equalizer Gate',
+    x: 480,
+    y: 140,
+    orientation: 'horizontal',
+    siphonIds: Object.freeze(['demo-siphon-east-west']),
+    open: true,
+    enabled: true
+  }),
+  Object.freeze({
+    id: 'demo-gate-bypass',
+    name: 'Auxiliary Bypass Gate',
+    x: 670,
+    y: 270,
+    orientation: 'vertical',
+    siphonIds: Object.freeze(['demo-siphon-east-aux']),
+    open: false,
+    enabled: true
+  })
+]);
+
 /**
  * Verifies the presence of the target HTML5 Canvas element when running
  * in a browser context.
@@ -179,6 +204,7 @@ export function bootstrapGame({
   interactables = DEFAULT_CHAMBER_INTERACTABLES,
   vessels = DEFAULT_DEMO_VESSELS,
   siphons = DEFAULT_DEMO_SIPHONS,
+  gates = DEFAULT_DEMO_GATES,
   includeWorldLayers = true,
   includePlayer = true,
   includeInteraction = true,
@@ -186,6 +212,7 @@ export function bootstrapGame({
   includeEnergyManager = true,
   includeWaterVessels = true,
   includeSiphons = true,
+  includeGates = true,
   worldLayerOptions = {},
   playerLayerOptions = {},
   interactionLayerOptions = {},
@@ -193,7 +220,8 @@ export function bootstrapGame({
   flywheelHudOptions = {},
   energyManagerOptions = {},
   waterVesselLayerOptions = {},
-  siphonLayerOptions = {}
+  siphonLayerOptions = {},
+  gateLayerOptions = {}
 } = {}) {
   if (!doc || !win) {
     return null;
@@ -254,6 +282,18 @@ export function bootstrapGame({
           events
         })
       : null;
+  const gateSystem =
+    siphonSystem && includeGates
+      ? createGateSystem({
+          siphons: siphonSystem,
+          interaction,
+          camera,
+          player,
+          gates,
+          config: GAME_CONFIG.gate,
+          events
+        })
+      : null;
 
   if (includeWorldLayers) {
     registerIndustrialWorldLayers(pipeline, worldLayerOptions);
@@ -270,6 +310,13 @@ export function bootstrapGame({
     pipeline.register('water', createWaterVesselLayer(waterVesselLayerOptions), {
       id: 'world-water-vessels',
       order: 0
+    });
+  }
+
+  if (gateSystem && !pipeline.hasLayer('world-gates')) {
+    pipeline.register('machinery', createGateLayer(gateLayerOptions), {
+      id: 'world-gates',
+      order: 10
     });
   }
 
@@ -323,6 +370,9 @@ export function bootstrapGame({
   }
   if (interaction && !systems.some((system) => system?.name === 'interaction')) {
     engineSystems.push(interaction);
+  }
+  if (gateSystem && !systems.some((system) => system?.name === 'gates')) {
+    engineSystems.push(gateSystem);
   }
   if (flywheel && !systems.some((system) => system?.name === 'flywheel')) {
     engineSystems.push(flywheel);
@@ -389,6 +439,7 @@ export function bootstrapGame({
     energyManager,
     waterVessels,
     siphons: siphonSystem,
+    gates: gateSystem,
     destroy
   });
 }

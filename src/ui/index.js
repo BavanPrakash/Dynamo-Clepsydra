@@ -24,5 +24,6 @@ export {
   createFlywheelHudLayer,
   createWaterVesselLayer,
   createSiphonLayer,
+  createGateLayer,
   registerIndustrialWorldLayers
 } from './layers/index.js';

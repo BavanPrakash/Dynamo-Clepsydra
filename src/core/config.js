@@ -108,6 +108,17 @@ export const SIPHON_CONFIG = Object.freeze({
   particleSpeedScale: 0.045
 });
 
+export const GATE_CONFIG = Object.freeze({
+  defaultWidth: 34,
+  defaultHeight: 34,
+  defaultRange: 64,
+  defaultPriority: 3,
+  defaultOpen: false,
+  requireProximityForClick: true,
+  cooldownSeconds: 0.15,
+  animationSpeed: 10
+});
+
 export const GAME_CONFIG = Object.freeze({
   id: 'dynamo-clepsydra',
   title: 'Dynamo Clepsydra',
@@ -130,5 +141,6 @@ export const GAME_CONFIG = Object.freeze({
   flywheel: FLYWHEEL_CONFIG,
   energy: ENERGY_CONFIG,
   waterVessel: WATER_VESSEL_CONFIG,
-  siphon: SIPHON_CONFIG
+  siphon: SIPHON_CONFIG,
+  gate: GATE_CONFIG
 });
