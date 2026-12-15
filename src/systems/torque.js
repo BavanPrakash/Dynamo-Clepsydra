@@ -8,6 +8,8 @@ export const TORQUE_STATES = Object.freeze({
   COOLDOWN: 'cooldown'
 });
 
+const ALLOWED_CONFIG_KEYS = new Set(Object.keys(TORQUE_CONFIG));
+
 function assertFiniteNumber(value, label) {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new TypeError(`${label} must be a finite number, received ${value}.`);
@@ -16,6 +18,20 @@ function assertFiniteNumber(value, label) {
 
 function validateConfig(rawConfig) {
   const cfg = rawConfig ?? TORQUE_CONFIG;
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+    throw new TypeError('Torque configuration must be an object.');
+  }
+
+  const keys = Object.keys(cfg);
+  for (let i = 0; i < keys.length; i += 1) {
+    if (!ALLOWED_CONFIG_KEYS.has(keys[i])) {
+      throw new RangeError(`Unknown torque configuration property: "${keys[i]}".`);
+    }
+  }
+
+  if (cfg.enabled !== undefined && typeof cfg.enabled !== 'boolean') {
+    throw new TypeError(`Torque enabled must be a boolean, received ${cfg.enabled}.`);
+  }
   const minInstability = cfg.minInstability ?? TORQUE_CONFIG.minInstability;
   const maxInstability = cfg.maxInstability ?? TORQUE_CONFIG.maxInstability;
   const warningThreshold = cfg.warningThreshold ?? TORQUE_CONFIG.warningThreshold;
@@ -123,7 +139,7 @@ export function createTorqueSystem({
   config = TORQUE_CONFIG,
   events: fallbackEvents = null
 } = {}) {
-  const settings = validateConfig(config);
+  let settings = validateConfig(config);
 
   let enabled = settings.enabled;
   let torqueState = TORQUE_STATES.NORMAL;
@@ -432,28 +448,150 @@ export function createTorqueSystem({
     }
   }
 
+  function settleDisruptionAndWarning(ctxOverride = lastContext) {
+    const events = resolveEvents(ctxOverride);
+    const wasWarning = warningActive;
+    torqueState = TORQUE_STATES.NORMAL;
+    remainingDisruption = 0;
+    remainingCooldown = 0;
+    remainingRecoil = 0;
+    lastRecoilDirection = null;
+    lastRecoilDisplacement = null;
+    warningActive = false;
+    recovered = false;
+    recoveredCount = 0;
+    releasePending = false;
+    flywheel?.setChargingLocked?.(false, ctxOverride);
+
+    if (wasWarning) {
+      events?.emit('torque:warningEnded', {
+        instability,
+        warningThreshold: settings.warningThreshold,
+        spikeCount,
+        simulationTime
+      });
+    }
+  }
+
+  function resetCleanStateForEnable(ctxOverride = lastContext) {
+    torqueState = TORQUE_STATES.NORMAL;
+    instability = settings.minInstability;
+    spikeCount = 0;
+    remainingDisruption = 0;
+    remainingCooldown = 0;
+    remainingRecoil = 0;
+    recoilCount = 0;
+    lastRecoilSpike = 0;
+    lastRecoilDirection = null;
+    lastRecoilDisplacement = null;
+    warningActive = false;
+    recovered = false;
+    recoveredCount = 0;
+    releasePending = false;
+    flywheel?.setChargingLocked?.(false, ctxOverride);
+  }
+
   function setEnabled(nextEnabled, ctxOverride = lastContext) {
-    const resolved = Boolean(nextEnabled);
-    if (resolved === enabled) {
+    if (typeof nextEnabled !== 'boolean') {
+      throw new TypeError(`Torque enabled must be a boolean, received ${nextEnabled}.`);
+    }
+    if (nextEnabled === enabled) {
       return false;
     }
 
-    enabled = resolved;
+    enabled = nextEnabled;
     if (!enabled) {
-      torqueState = TORQUE_STATES.NORMAL;
-      remainingDisruption = 0;
-      remainingCooldown = 0;
-      remainingRecoil = 0;
-      lastRecoilDirection = null;
-      lastRecoilDisplacement = null;
-      warningActive = false;
-      recovered = false;
-      recoveredCount = 0;
-      releasePending = false;
-      flywheel?.setChargingLocked?.(false, ctxOverride);
+      settleDisruptionAndWarning(ctxOverride);
+      syncSlice(ctxOverride);
+      resolveEvents(ctxOverride)?.emit('torque:disabled', {
+        instability,
+        spikeCount,
+        simulationTime
+      });
+    } else {
+      resetCleanStateForEnable(ctxOverride);
+      syncSlice(ctxOverride);
+      resolveEvents(ctxOverride)?.emit('torque:enabled', {
+        instability,
+        simulationTime
+      });
     }
-    syncSlice(ctxOverride);
     return true;
+  }
+
+  function getConfig() {
+    return Object.freeze({ ...settings, enabled });
+  }
+
+  function configure(options = {}, ctxOverride = lastContext) {
+    if (!options || typeof options !== 'object' || Array.isArray(options)) {
+      throw new TypeError('Torque configure options must be an object.');
+    }
+
+    const candidate = { ...settings, enabled, ...options };
+    const nextSettings = validateConfig(candidate);
+    const wasEnabled = enabled;
+    const nextEnabled = nextSettings.enabled;
+
+    settings = nextSettings;
+
+    if (!nextEnabled) {
+      enabled = false;
+      settleDisruptionAndWarning(ctxOverride);
+      instability = settings.minInstability;
+      spikeCount = 0;
+      recoilCount = 0;
+      lastRecoilSpike = 0;
+      syncSlice(ctxOverride);
+      if (wasEnabled) {
+        resolveEvents(ctxOverride)?.emit('torque:disabled', {
+          instability,
+          spikeCount,
+          simulationTime
+        });
+      }
+      return getConfig();
+    }
+
+    enabled = true;
+    if (!wasEnabled) {
+      resetCleanStateForEnable(ctxOverride);
+      syncSlice(ctxOverride);
+      resolveEvents(ctxOverride)?.emit('torque:enabled', {
+        instability,
+        simulationTime
+      });
+      return getConfig();
+    }
+
+    instability = Math.max(settings.minInstability, Math.min(settings.maxInstability, instability));
+
+    if (torqueState === TORQUE_STATES.NORMAL || torqueState === TORQUE_STATES.WARNING) {
+      const events = resolveEvents(ctxOverride);
+      const nowInWarning = instability >= settings.warningThreshold;
+      if (nowInWarning && !warningActive) {
+        warningActive = true;
+        torqueState = TORQUE_STATES.WARNING;
+        events?.emit('torque:warningStarted', {
+          instability,
+          warningThreshold: settings.warningThreshold,
+          spikeCount,
+          simulationTime
+        });
+      } else if (!nowInWarning && warningActive) {
+        warningActive = false;
+        torqueState = TORQUE_STATES.NORMAL;
+        events?.emit('torque:warningEnded', {
+          instability,
+          warningThreshold: settings.warningThreshold,
+          spikeCount,
+          simulationTime
+        });
+      }
+    }
+
+    syncSlice(ctxOverride);
+    return getConfig();
   }
 
   function init(ctx) {
@@ -617,6 +755,8 @@ export function createTorqueSystem({
     destroy,
     isEnabled: () => enabled,
     setEnabled,
+    configure,
+    getConfig,
     setWorldGeometry,
     isChargingLocked,
     getInstability: () => instability,

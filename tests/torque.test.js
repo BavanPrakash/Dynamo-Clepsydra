@@ -6,6 +6,7 @@ import {
   TORQUE_CONFIG,
   FLYWHEEL_CONFIG,
   SHADOW_CONFIG,
+  createAudioManager,
   createEventBus,
   createInputController,
   createGame
@@ -17,6 +18,7 @@ import {
   createEnergyManager,
   createMovementSystem,
   createShadowSystem,
+  createTorqueAudioController,
   createTorqueSystem
 } from '../src/systems/index.js';
 import { bootstrapGame, createChamberResetHandler } from '../src/main.js';
@@ -25,7 +27,9 @@ function createTorqueHarness({
   torqueConfig = {},
   flywheelOptions = {},
   initialEnergy = 0,
-  camera = null
+  camera = null,
+  player = null,
+  collision = null
 } = {}) {
   const events = createEventBus();
   const input = createInputController();
@@ -38,6 +42,8 @@ function createTorqueHarness({
   const torque = createTorqueSystem({
     flywheel,
     energyManager,
+    player,
+    collision,
     camera,
     events,
     config: {
@@ -874,4 +880,316 @@ test('shadow records the post-recoil player position and bootstrapGame orders to
       globalThis.cancelAnimationFrame = prevCancelRaf;
     }
   }
+});
+
+function createMinimalAudioSpy() {
+  const stopCalls = [];
+  const warningCalls = [];
+  const audioMock = {
+    isAvailable: () => true,
+    isEnabled: () => true,
+    isUnlocked: () => true,
+    isPaused: () => false,
+    isMuted: () => false,
+    getMasterVolume: () => 0.55,
+    stopByTag(tag) {
+      stopCalls.push(tag);
+      return 1;
+    },
+    scheduleTone(opts) {
+      if (opts?.tag === 'torque-warning') {
+        warningCalls.push(opts);
+      }
+      return true;
+    },
+    scheduleNoise() {
+      return true;
+    }
+  };
+  return { audioMock, stopCalls, warningCalls };
+}
+
+test('torque.getConfig returns frozen defensive copies matching TORQUE_CONFIG defaults', () => {
+  const torque = createTorqueSystem();
+  const cfgA = torque.getConfig();
+  const cfgB = torque.getConfig();
+
+  assert.notEqual(cfgA, cfgB);
+  assert.equal(Object.isFrozen(cfgA), true);
+  assert.deepEqual(cfgA, TORQUE_CONFIG);
+  assert.equal(cfgA.enabled, false);
+  assert.throws(() => {
+    cfgA.warningThreshold = 10;
+  }, TypeError);
+  assert.equal(torque.getConfig().warningThreshold, TORQUE_CONFIG.warningThreshold);
+});
+
+test('torque.configure applies partial updates while preserving unspecified settings', () => {
+  const { torque } = createTorqueHarness({
+    torqueConfig: {
+      enabled: false,
+      baseAccumulationRate: 32,
+      recoilDistance: 44
+    }
+  });
+
+  const updated = torque.configure({
+    enabled: true,
+    warningThreshold: 55,
+    epicenterX: 300,
+    epicenterY: 200
+  });
+
+  assert.equal(updated.enabled, true);
+  assert.equal(updated.warningThreshold, 55);
+  assert.equal(updated.epicenterX, 300);
+  assert.equal(updated.epicenterY, 200);
+  // Preserved prior / default settings
+  assert.equal(updated.baseAccumulationRate, 32);
+  assert.equal(updated.recoilDistance, 44);
+  assert.equal(updated.criticalThreshold, TORQUE_CONFIG.criticalThreshold);
+  assert.equal(updated.cooldownDurationSeconds, TORQUE_CONFIG.cooldownDurationSeconds);
+  assert.equal(torque.isEnabled(), true);
+});
+
+test('createTorqueSystem and torque.configure validate types, bounds, and reject unknown properties atomically', () => {
+  // Unknown property rejected on construction
+  assert.throws(
+    () => createTorqueSystem({ config: { ...TORQUE_CONFIG, unknownKey: 123 } }),
+    RangeError
+  );
+
+  const { torque } = createTorqueHarness({
+    torqueConfig: { enabled: true, warningThreshold: 60 }
+  });
+  const before = torque.getConfig();
+
+  assert.throws(() => torque.configure(null), TypeError);
+  assert.throws(() => torque.configure('invalid'), TypeError);
+  assert.throws(() => torque.configure({ enabled: 'yes' }), TypeError);
+  assert.throws(() => torque.configure({ waringThreshold: 50 }), RangeError);
+  assert.throws(() => torque.configure({ unknownFlag: true }), RangeError);
+  assert.throws(() => torque.configure({ warningThreshold: 105 }), RangeError);
+  assert.throws(() => torque.configure({ postSpikeInstability: 100 }), RangeError);
+  assert.throws(() => torque.configure({ highEnergyThreshold: 1.5 }), RangeError);
+  assert.throws(() => torque.configure({ recoilDistance: -5 }), RangeError);
+  assert.throws(() => torque.configure({ disruptionDurationSeconds: Number.NaN }), TypeError);
+
+  // Failed configure() calls must not corrupt live configuration
+  assert.deepEqual(torque.getConfig(), before);
+});
+
+test('torque.configure({ enabled: false }) mid-warning and mid-disruption settles all active state and stops further spikes', () => {
+  const player = createPlayer({ x: 350, y: 200, width: 24, height: 24 });
+  const { events, input, flywheel, torque, game } = createTorqueHarness({
+    player,
+    collision: { worldBounds: { x: 0, y: 0, width: 960, height: 540 }, obstacles: [] },
+    torqueConfig: {
+      enabled: true,
+      warningThreshold: 50,
+      criticalThreshold: 100,
+      baseAccumulationRate: 50,
+      disruptionDurationSeconds: 0.4,
+      cooldownDurationSeconds: 1.0,
+      recoilDurationSeconds: 0.25
+    }
+  });
+
+  const warningEnded = [];
+  const disabledEvents = [];
+  const spikes = [];
+  events.on('torque:warningEnded', (payload) => warningEnded.push(payload));
+  events.on('torque:disabled', (payload) => disabledEvents.push(payload));
+  events.on('torque:spikeTriggered', (payload) => spikes.push(payload));
+
+  // Enter warning state cleanly
+  input.handleKeyDown('Space', false);
+  game.step(1.1); // instability 55 (>= 50)
+  assert.equal(torque.getSnapshot().state, TORQUE_STATES.WARNING);
+  assert.equal(torque.getSnapshot().warningActive, true);
+
+  // Disable mid-warning
+  torque.configure({ enabled: false });
+  assert.equal(torque.isEnabled(), false);
+  assert.equal(warningEnded.length, 1);
+  assert.equal(disabledEvents.length, 1);
+  assert.equal(torque.getSnapshot().warningActive, false);
+  assert.equal(torque.getSnapshot().state, TORQUE_STATES.NORMAL);
+  assert.equal(torque.getSnapshot().instability, TORQUE_CONFIG.minInstability);
+
+  // Continue charging while disabled -> no instability or spike
+  game.step(1.0);
+  assert.equal(torque.getSpikeCount(), 0);
+  assert.equal(spikes.length, 0);
+
+  // Re-enable and push directly into disruption/recoil
+  input.handleKeyUp('Space');
+  flywheel.reset();
+  torque.configure({ enabled: true });
+  input.handleKeyDown('Space', false);
+  game.step(2.05); // crosses 100 at 2.0s -> 0.05s into disruption & recoil
+  assert.equal(torque.getSpikeCount(), 1);
+  assert.equal(torque.getSnapshot().state, TORQUE_STATES.DISRUPTED);
+  assert.ok(torque.getSnapshot().remainingDisruption > 0);
+  assert.equal(torque.getSnapshot().recoilActive, true);
+  assert.equal(flywheel.isChargingLocked(), true);
+
+  // Disable mid-disruption/recoil -> immediately clears disruption, cooldown, recoil, and charging lock
+  torque.configure({ enabled: false });
+  const settled = torque.getSnapshot();
+  assert.equal(settled.enabled, false);
+  assert.equal(settled.state, TORQUE_STATES.NORMAL);
+  assert.equal(settled.remainingDisruption, 0);
+  assert.equal(settled.remainingCooldown, 0);
+  assert.equal(settled.recoilActive, false);
+  assert.equal(settled.remainingRecoil, 0);
+  assert.equal(settled.spikeCount, 0);
+  assert.equal(flywheel.isChargingLocked(), false);
+
+  // Stepping after disable must not trigger recovery or extra spikes
+  game.step(2.0);
+  assert.equal(spikes.length, 1);
+});
+
+test('torque.configure preserves updated config across reset() and re-enables cleanly from baseline', () => {
+  const { input, torque, game } = createTorqueHarness({
+    torqueConfig: {
+      enabled: true,
+      warningThreshold: 60,
+      criticalThreshold: 100,
+      baseAccumulationRate: 50,
+      postSpikeInstability: 15
+    }
+  });
+
+  torque.configure({
+    warningThreshold: 40,
+    criticalThreshold: 80,
+    recoilDistance: 72,
+    epicenterX: 320,
+    epicenterY: 180
+  });
+
+  input.handleKeyDown('Space', false);
+  game.step(1.7); // instability >= 80 -> spike
+  assert.equal(torque.getSpikeCount(), 1);
+
+  torque.reset();
+  const afterReset = torque.getConfig();
+  assert.equal(afterReset.enabled, true);
+  assert.equal(afterReset.warningThreshold, 40);
+  assert.equal(afterReset.criticalThreshold, 80);
+  assert.equal(afterReset.recoilDistance, 72);
+  assert.equal(afterReset.epicenterX, 320);
+  assert.equal(afterReset.epicenterY, 180);
+  assert.equal(torque.getSpikeCount(), 0);
+  assert.equal(torque.getInstability(), TORQUE_CONFIG.minInstability);
+
+  // Disable and re-enable starts cleanly from baseline while preserving configured thresholds
+  torque.configure({ enabled: false });
+  torque.configure({ enabled: true });
+  const reenabled = torque.getSnapshot();
+  assert.equal(reenabled.enabled, true);
+  assert.equal(reenabled.state, TORQUE_STATES.NORMAL);
+  assert.equal(reenabled.instability, TORQUE_CONFIG.minInstability);
+  assert.equal(reenabled.spikeCount, 0);
+  assert.equal(torque.getConfig().recoilDistance, 72);
+});
+
+test('torque.configure updates active recoil epicenter/distance, camera shake, and torqueAudio cleanly without duplicate listeners', () => {
+  const events = createEventBus();
+  const input = createInputController();
+  const flywheel = createFlywheelSystem({ events, chargeRate: 15 });
+  const energyManager = createEnergyManager({ flywheel, events });
+  const player = createPlayer({ x: 350, y: 200, width: 24, height: 24 });
+  const movement = createMovementSystem({ player, input, events });
+  const shakes = [];
+  const camera = {
+    triggerShake(options) {
+      shakes.push(options);
+    }
+  };
+  const { audioMock, stopCalls, warningCalls } = createMinimalAudioSpy();
+
+  const torque = createTorqueSystem({
+    flywheel,
+    energyManager,
+    player,
+    collision: { worldBounds: { x: 0, y: 0, width: 960, height: 540 }, obstacles: [] },
+    camera,
+    events
+  });
+  const torqueAudio = createTorqueAudioController({
+    audio: audioMock,
+    torque,
+    events
+  });
+
+  const game = createGame({
+    config: GAME_CONFIG,
+    input,
+    events,
+    systems: [movement, flywheel, energyManager, torque, torqueAudio]
+  });
+  game.init();
+  game.start({ startLoop: false });
+  const flywheelResetListenersBefore = events.listenerCount('flywheel:reset');
+  const warningStartedListenersBefore = events.listenerCount('torque:warningStarted');
+  const disabledListenersBefore = events.listenerCount('torque:disabled');
+
+  // Repeated configure() cycles before running must not attach duplicate EventBus listeners
+  torque.configure({ enabled: true, warningThreshold: 50, baseAccumulationRate: 50 });
+  torque.configure({ enabled: false });
+  torque.configure({
+    enabled: true,
+    warningThreshold: 50,
+    criticalThreshold: 100,
+    baseAccumulationRate: 50,
+    epicenterX: 350,
+    epicenterY: 200,
+    recoilDistance: 40
+  });
+
+  input.handleKeyDown('Space', false);
+  game.step(1.1); // crosses warningThreshold -> 1 warning cue (2 harmonic tones)
+  assert.equal(torqueAudio.getSnapshot().warningCueCount, 1);
+  assert.ok(warningCalls.length >= 1);
+
+  // Disabling mid-warning immediately stops torque audio tags
+  torque.configure({ enabled: false });
+  assert.ok(stopCalls.includes('torque-warning'));
+  assert.equal(torqueAudio.getSnapshot().warningActive, false);
+
+  // Re-enable with level-specific epicenter above player so recoil pushes straight down (+Y)
+  input.handleKeyUp('Space');
+  flywheel.reset();
+  torque.configure({
+    enabled: true,
+    warningThreshold: 50,
+    criticalThreshold: 100,
+    baseAccumulationRate: 50,
+    epicenterX: 350,
+    epicenterY: 100,
+    recoilDistance: 48
+  });
+
+  const startPos = player.getPosition();
+  input.handleKeyDown('Space', false);
+  game.step(1.1); // enters warning -> second warning cue
+  assert.equal(torqueAudio.getSnapshot().warningCueCount, 2);
+  game.step(1.0); // triggers spike using updated epicenter & recoilDistance
+  assert.equal(torque.getSpikeCount(), 1);
+  assert.equal(shakes.length, 1);
+  const afterRecoil = player.getPosition();
+  assert.ok(Math.abs(afterRecoil.x - startPos.x) < 1e-6);
+  assert.ok(Math.abs(afterRecoil.y - (startPos.y + 48)) < 1e-6);
+
+  // Verify EventBus listener counts do not accumulate across repeated configure() calls
+  // and flywheel:reset releases torque releasePending/chargingLock cleanly
+  assert.equal(events.listenerCount('flywheel:reset'), flywheelResetListenersBefore);
+  assert.equal(events.listenerCount('torque:warningStarted'), warningStartedListenersBefore);
+  assert.equal(events.listenerCount('torque:disabled'), disabledListenersBefore);
+  assert.equal(torque.getSnapshot().releasePending, true);
+  flywheel.reset();
+  assert.equal(torque.getSnapshot().releasePending, false);
 });

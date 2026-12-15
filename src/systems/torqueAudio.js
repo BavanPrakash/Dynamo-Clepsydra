@@ -195,6 +195,7 @@ export function createTorqueAudioController({
       events.on('torque:spikeTriggered', onSpikeTriggered),
       events.on('torque:recovered', onRecovered),
       events.on('torque:reset', onTorqueReset),
+      events.on('torque:disabled', onTorqueReset),
       events.on('game:paused', onGamePaused),
       events.on('game:resumed', onGameResumed)
     ];
