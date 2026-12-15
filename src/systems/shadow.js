@@ -48,12 +48,14 @@ export function createShadowSystem({
   const startupDepartureDistance =
     config.startupDepartureDistance ?? SHADOW_CONFIG.startupDepartureDistance;
   const maxHistorySeconds = config.maxHistorySeconds ?? SHADOW_CONFIG.maxHistorySeconds;
+  const trailWindowSeconds = config.trailWindowSeconds ?? SHADOW_CONFIG.trailWindowSeconds;
 
   assertFiniteNonNegative(delaySeconds, 'Shadow delaySeconds');
   assertFiniteNonNegative(warningRadius, 'Shadow warningRadius');
   assertFiniteNonNegative(catchRadius, 'Shadow catchRadius');
   assertFiniteNonNegative(startupDepartureDistance, 'Shadow startupDepartureDistance');
   assertFiniteNonNegative(maxHistorySeconds, 'Shadow maxHistorySeconds');
+  assertFiniteNonNegative(trailWindowSeconds, 'Shadow trailWindowSeconds');
 
   if (warningRadius < catchRadius) {
     throw new RangeError('Shadow warningRadius must be >= catchRadius.');
@@ -88,11 +90,48 @@ export function createShadowSystem({
     return ctxOverride?.state ?? lastContext?.state ?? null;
   }
 
+  function buildTrailSnapshot(shadowSnap) {
+    if (!enabled || !shadowSnap.active || trailWindowSeconds <= 0) {
+      return Object.freeze([]);
+    }
+    const raw = shadowEntity.getHistory();
+    if (raw.length === 0) {
+      return Object.freeze([]);
+    }
+
+    const replayTime = Math.max(0, shadowSnap.simulationTime - shadowSnap.delaySeconds);
+    const windowStart = Math.max(0, replayTime - trailWindowSeconds);
+    const insideWindow = [];
+
+    for (let i = 0; i < raw.length; i += 1) {
+      const sample = raw[i];
+      if (sample.t >= windowStart && sample.t <= replayTime) {
+        insideWindow.push(sample);
+      }
+    }
+
+    if (insideWindow.length === 0) {
+      return Object.freeze([]);
+    }
+
+    // Cap serialized trail points to keep per-frame rendering lightweight.
+    const maxPoints = 8;
+    const stride = insideWindow.length > maxPoints ? Math.ceil(insideWindow.length / maxPoints) : 1;
+    const points = [];
+    for (let i = 0; i < insideWindow.length; i += stride) {
+      const s = insideWindow[i];
+      points.push(Object.freeze({ x: s.x, y: s.y, t: s.t }));
+    }
+
+    return Object.freeze(points);
+  }
+
   function getSnapshot() {
     const shadowSnap = shadowEntity.getSnapshot();
     const playerPos = player.getPosition();
     const shadowPos = Object.freeze({ x: shadowSnap.x, y: shadowSnap.y });
     const distance = Math.hypot(playerPos.x - shadowSnap.x, playerPos.y - shadowSnap.y);
+    const trail = buildTrailSnapshot(shadowSnap);
 
     return Object.freeze({
       enabled,
@@ -107,12 +146,14 @@ export function createShadowSystem({
       maxDistanceFromSpawn,
       hasDeparted,
       delaySeconds: shadowSnap.delaySeconds,
+      trailWindowSeconds,
       simulationTime: shadowSnap.simulationTime,
       historyLength: shadowSnap.historyLength,
       shadowPosition: shadowPos,
       playerPosition: Object.freeze({ x: playerPos.x, y: playerPos.y }),
       facing: Object.freeze({ x: shadowSnap.facingX, y: shadowSnap.facingY }),
-      moving: shadowSnap.moving
+      moving: shadowSnap.moving,
+      trail
     });
   }
 

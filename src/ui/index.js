@@ -19,6 +19,7 @@ export {
   createAtmosphereLayer,
   createForegroundLayer,
   createPlayerLayer,
+  createShadowLayer,
   createInteractionHighlightLayer,
   createInteractionPromptLayer,
   createFlywheelHudLayer,

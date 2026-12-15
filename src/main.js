@@ -34,6 +34,7 @@ import {
   createPauseMenuController,
   createPauseOverlayLayer,
   createPlayerLayer,
+  createShadowLayer,
   createRenderPipeline,
   createSiphonLayer,
   createTerminalOverlayController,
@@ -307,6 +308,7 @@ export function bootstrapGame({
   siphonLayerOptions = {},
   gateLayerOptions = {},
   shadowOptions = {},
+  shadowLayerOptions = {},
   puzzleOptions = {},
   objectiveHudOptions = {},
   includePauseOverlay = true,
@@ -443,6 +445,13 @@ export function bootstrapGame({
     pipeline.register('entities', createInteractionHighlightLayer(), {
       id: 'world-interaction-highlight',
       order: -10
+    });
+  }
+
+  if (shadowSystem && !pipeline.hasLayer('world-shadow')) {
+    pipeline.register('entities', createShadowLayer(shadowLayerOptions), {
+      id: 'world-shadow',
+      order: -5
     });
   }
 
