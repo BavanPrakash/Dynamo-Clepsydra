@@ -88,6 +88,12 @@ export function createMovementSystem({
     }
   }
 
+  function reset(ctx) {
+    player.reset();
+    player.setFacing(0, -1);
+    syncSlice(ctx?.state);
+  }
+
   function destroy() {
     player.setVelocity(0, 0);
     player.setMoving(false);
@@ -97,6 +103,7 @@ export function createMovementSystem({
     name: 'movement',
     init,
     update,
+    reset,
     destroy,
     setWorldGeometry,
     getPlayer: () => player

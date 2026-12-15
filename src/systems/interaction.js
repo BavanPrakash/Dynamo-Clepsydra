@@ -319,6 +319,26 @@ export function createInteractionSystem({
     return outcome;
   }
 
+  function reset(ctxOverride = lastContext) {
+    lastContext = ctxOverride ?? lastContext;
+    cooldownRemaining = 0;
+    isInteracting = false;
+    feedback = {
+      status: 'idle',
+      reason: null,
+      targetId: null,
+      x: 0,
+      y: 0,
+      message: '',
+      timer: 0,
+      duration: feedbackDuration
+    };
+    activeTarget = null;
+    activeDistance = null;
+    selectActiveTarget(lastContext);
+    syncSlice(lastContext);
+  }
+
   function destroy(ctx) {
     activeTarget = null;
     activeDistance = null;
@@ -341,6 +361,7 @@ export function createInteractionSystem({
     name: 'interaction',
     init,
     update,
+    reset,
     destroy,
     register,
     remove,

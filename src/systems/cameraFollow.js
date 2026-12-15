@@ -67,10 +67,21 @@ export function createCameraFollowSystem({
     smoothing = nextSmoothing;
   }
 
+  function reset(ctx) {
+    if (config.worldBounds) {
+      camera.setBounds(config.worldBounds);
+    }
+    const pos = resolveTargetPosition(ctx);
+    if (pos) {
+      camera.setPosition(pos.x, pos.y);
+    }
+  }
+
   return Object.freeze({
     name: 'camera',
     init,
     update,
+    reset,
     setFollowEnabled,
     setSmoothing
   });

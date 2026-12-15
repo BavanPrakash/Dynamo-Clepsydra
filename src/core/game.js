@@ -36,7 +36,8 @@ export function createGame({
   systems = [],
   renderer = null,
   scheduler,
-  loop
+  loop,
+  onRestart = null
 } = {}) {
   validateSystems(systems);
 
@@ -72,13 +73,36 @@ export function createGame({
     return true;
   }
 
+  function handleLifecycleInput() {
+    const mode = state.getMode();
+    if (input.wasActionPressed?.('restart')) {
+      if (mode === GAME_MODES.RUNNING || mode === GAME_MODES.PAUSED || mode === GAME_MODES.COMPLETE) {
+        restart();
+        return 'restarted';
+      }
+    }
+    if (input.wasActionPressed?.('pause')) {
+      if (mode === GAME_MODES.RUNNING) {
+        pause();
+        return 'paused';
+      }
+      if (mode === GAME_MODES.PAUSED) {
+        resume();
+        return 'resumed';
+      }
+    }
+    return null;
+  }
+
   function step(dt = config.fixedStepSeconds) {
     assertActive();
     if (!initialized) {
       throw new Error('Game must be initialized before stepping.');
     }
 
-    if (state.getMode() === GAME_MODES.RUNNING) {
+    const lifecycleAction = handleLifecycleInput();
+
+    if (lifecycleAction !== 'restarted' && state.getMode() === GAME_MODES.RUNNING) {
       state.advanceTime(dt);
       for (const system of registeredSystems) {
         system.update?.(dt, context);
@@ -146,6 +170,28 @@ export function createGame({
     return true;
   }
 
+  function restart() {
+    assertActive();
+    if (!initialized) {
+      init();
+    }
+
+    input.reset();
+
+    if (typeof onRestart === 'function') {
+      onRestart(context);
+    } else {
+      for (const system of registeredSystems) {
+        system.reset?.(context);
+      }
+    }
+
+    state.reset({ targetMode: GAME_MODES.RUNNING });
+    events.emit('game:restarted', { mode: state.getMode() });
+    render(0);
+    return true;
+  }
+
   function stop() {
     if (destroyed) {
       return false;
@@ -187,6 +233,7 @@ export function createGame({
     start,
     pause,
     resume,
+    restart,
     stop,
     destroy,
     step,

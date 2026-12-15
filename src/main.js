@@ -228,6 +228,39 @@ export function locateGameCanvas(doc = globalThis.document) {
 }
 
 /**
+ * Coordinates chamber-wide system resets in dependency-safe order so vessels,
+ * siphons, gates, energy, player, interaction, and puzzle states stay consistent.
+ */
+export function createChamberResetHandler({
+  movement = null,
+  cameraSystem = null,
+  waterVessels = null,
+  siphons = null,
+  gates = null,
+  flywheel = null,
+  energyManager = null,
+  interaction = null,
+  puzzle = null,
+  extraSystems = []
+} = {}) {
+  return function resetChamber(ctx) {
+    movement?.reset?.(ctx);
+    cameraSystem?.reset?.(ctx);
+    waterVessels?.reset?.(ctx);
+    siphons?.reset?.(ctx);
+    gates?.reset?.(ctx);
+    flywheel?.reset?.(ctx);
+    energyManager?.reset?.({ resetFlywheel: false }, ctx);
+    interaction?.reset?.(ctx);
+    puzzle?.reset?.(ctx);
+
+    for (let i = 0; i < extraSystems.length; i += 1) {
+      extraSystems[i]?.reset?.(ctx);
+    }
+  };
+}
+
+/**
  * Initializes the core engine, camera, render pipeline, Dark Industrial Fantasy
  * environment layers, player entity/movement, contextual interaction system,
  * flywheel-coil system, input bindings, and Canvas 2D renderer.
@@ -432,9 +465,18 @@ export function bootstrapGame({
     config: GAME_CONFIG
   });
 
+  const movementSystem = includePlayer
+    ? systems.find((system) => system?.name === 'movement') ?? createMovementSystem({ player })
+    : null;
+  const cameraSystem =
+    systems.find((system) => system?.name === 'camera') ??
+    (includePlayer
+      ? createCameraFollowSystem({ camera, target: player })
+      : { name: 'camera', update: (dt) => camera.update(dt) });
+
   const engineSystems = [];
-  if (includePlayer && !systems.some((system) => system?.name === 'movement')) {
-    engineSystems.push(createMovementSystem({ player }));
+  if (movementSystem) {
+    engineSystems.push(movementSystem);
   }
   if (gateSystem && !systems.some((system) => system?.name === 'gates')) {
     engineSystems.push(gateSystem);
@@ -457,14 +499,25 @@ export function bootstrapGame({
   if (puzzleSystem && !systems.some((system) => system?.name === 'puzzle')) {
     engineSystems.push(puzzleSystem);
   }
-  if (!systems.some((system) => system?.name === 'camera')) {
-    engineSystems.push(
-      includePlayer
-        ? createCameraFollowSystem({ camera, target: player })
-        : { name: 'camera', update: (dt) => camera.update(dt) }
-    );
+  if (cameraSystem) {
+    engineSystems.push(cameraSystem);
   }
-  engineSystems.push(...systems);
+  const builtInNames = new Set(engineSystems.map((system) => system.name));
+  const extraSystems = systems.filter((system) => !builtInNames.has(system.name));
+  engineSystems.push(...extraSystems);
+
+  const onRestart = createChamberResetHandler({
+    movement: movementSystem,
+    cameraSystem,
+    waterVessels,
+    siphons: siphonSystem,
+    gates: gateSystem,
+    flywheel,
+    energyManager,
+    interaction,
+    puzzle: puzzleSystem,
+    extraSystems
+  });
 
   const game = createGame({
     config: GAME_CONFIG,
@@ -472,7 +525,8 @@ export function bootstrapGame({
     state,
     input,
     systems: engineSystems,
-    renderer
+    renderer,
+    onRestart
   });
 
   const onResize = () => {
@@ -512,6 +566,7 @@ export function bootstrapGame({
     siphons: siphonSystem,
     gates: gateSystem,
     puzzle: puzzleSystem,
+    restart: game.restart,
     destroy
   });
 }
