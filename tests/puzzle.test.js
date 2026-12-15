@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   GAME_CONFIG,
+  TORQUE_CONFIG,
   createCamera,
   createEventBus,
   createGame,
@@ -13,6 +14,7 @@ import {
   DEFAULT_CONDITION_EVALUATORS,
   OBJECTIVE_STATUS,
   PUZZLE_STATUS,
+  TORQUE_STATES,
   createEnergyManager,
   createFlywheelSystem,
   createGateSystem,
@@ -21,6 +23,7 @@ import {
   createPuzzleSystem,
   createShadowSystem,
   createSiphonSystem,
+  createTorqueSystem,
   createWaterVesselSystem
 } from '../src/systems/index.js';
 import {
@@ -36,6 +39,7 @@ import {
   DEFAULT_DEMO_PUZZLE,
   DEFAULT_DEMO_SIPHONS,
   DEFAULT_DEMO_VESSELS,
+  bootstrapGame,
   createChamberResetHandler
 } from '../src/main.js';
 
@@ -1074,4 +1078,388 @@ test('Shadow catch triggers CHAMBER FAILURE overlay with configured reason and K
   assert.equal(texts.some((t) => t.text === 'CHAMBER FAILURE'), false);
 
   game.destroy();
+});
+
+test('torqueInstability, torqueState, torqueSpikeCount, and torqueRecovered evaluate safely with validation and disabled/missing guards', () => {
+  // Invalid configurations are rejected eagerly.
+  assert.throws(
+    () =>
+      createPuzzleSystem({
+        puzzle: {
+          id: 'bad-torque-state',
+          objectives: [{ id: 'o1', conditions: [{ type: 'torqueState', value: 'overloaded' }] }]
+        }
+      }),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      createPuzzleSystem({
+        puzzle: {
+          id: 'bad-torque-op',
+          objectives: [{ id: 'o1', conditions: [{ type: 'torqueInstability', operator: '~=', value: 50 }] }]
+        }
+      }),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      createPuzzleSystem({
+        puzzle: {
+          id: 'bad-torque-threshold',
+          objectives: [{ id: 'o1', conditions: [{ type: 'torqueInstability', value: -5 }] }]
+        }
+      }),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      createPuzzleSystem({
+        puzzle: {
+          id: 'bad-torque-limit',
+          objectives: [{ id: 'o1', conditions: [{ type: 'torqueInstability', value: 10 }] }],
+          failureConditions: [{ type: 'torqueSpikeLimit', value: 0 }]
+        }
+      }),
+    RangeError
+  );
+
+  // Missing torque system returns false cleanly across all evaluators.
+  const missingTorquePuzzle = createPuzzleSystem({
+    puzzle: {
+      id: 'missing-torque',
+      objectives: [
+        { id: 'instab', conditions: [{ type: 'torqueInstability', operator: '>=', value: 0 }] },
+        { id: 'state', conditions: [{ type: 'torqueState', value: TORQUE_STATES.NORMAL }] },
+        { id: 'spikes', conditions: [{ type: 'torqueSpikeCount', operator: '>=', value: 0 }] },
+        { id: 'rec', conditions: [{ type: 'torqueRecovered' }] }
+      ]
+    },
+    systems: {}
+  });
+  const missingSnap = missingTorquePuzzle.evaluate();
+  assert.equal(missingSnap.byId.instab.completed, false);
+  assert.equal(missingSnap.byId.state.completed, false);
+  assert.equal(missingSnap.byId.spikes.completed, false);
+  assert.equal(missingSnap.byId.rec.completed, false);
+
+  // Disabled torque system returns false across all evaluators even if threshold is 0.
+  const events = createEventBus();
+  const input = createInputController(GAME_CONFIG.inputBindings);
+  const flywheel = createFlywheelSystem({ events });
+  const energyManager = createEnergyManager({ flywheel, events });
+  const disabledTorque = createTorqueSystem({
+    flywheel,
+    energyManager,
+    events,
+    config: { ...TORQUE_CONFIG, enabled: false }
+  });
+  const disabledPuzzle = createPuzzleSystem({
+    puzzle: {
+      id: 'disabled-torque',
+      objectives: [
+        { id: 'instab', conditions: [{ type: 'torqueInstability', operator: '>=', value: 0 }] },
+        { id: 'state', conditions: [{ type: 'torqueState', value: TORQUE_STATES.NORMAL }] }
+      ]
+    },
+    systems: { torque: disabledTorque },
+    events
+  });
+  const disSnap = disabledPuzzle.evaluate();
+  assert.equal(disSnap.byId.instab.completed, false);
+  assert.equal(disSnap.byId.state.completed, false);
+
+  // Operator matrix and live state transitions (normal -> warning -> disrupted -> cooldown -> recovered).
+  const activeTorque = createTorqueSystem({
+    flywheel,
+    energyManager,
+    events,
+    config: {
+      ...TORQUE_CONFIG,
+      enabled: true,
+      warningThreshold: 60,
+      criticalThreshold: 100,
+      baseAccumulationRate: 50,
+      disruptionDurationSeconds: 0.2,
+      cooldownDurationSeconds: 0.3,
+      postSpikeInstability: 20
+    }
+  });
+  const opPuzzle = createPuzzleSystem({
+    puzzle: {
+      id: 'torque-ops',
+      objectives: [
+        { id: 'ge60', sticky: false, conditions: [{ type: 'torqueInstability', operator: '>=', value: 60 }] },
+        { id: 'gt50', sticky: false, conditions: [{ type: 'torqueInstability', operator: '>', value: 50 }] },
+        { id: 'lt70', sticky: false, conditions: [{ type: 'torqueInstability', operator: '<', value: 70 }] },
+        { id: 'le50', sticky: false, conditions: [{ type: 'torqueInstability', operator: '<=', value: 50 }] },
+        { id: 'eq50', sticky: false, conditions: [{ type: 'torqueInstability', operator: '===', value: 50 }] },
+        { id: 'ne50', sticky: false, conditions: [{ type: 'torqueInstability', operator: '!==', value: 50 }] },
+        { id: 'isWarn', sticky: false, conditions: [{ type: 'torqueState', value: TORQUE_STATES.WARNING }] },
+        { id: 'isDisrupted', sticky: false, conditions: [{ type: 'torqueState', value: TORQUE_STATES.DISRUPTED }] },
+        { id: 'isCooldown', sticky: false, conditions: [{ type: 'torqueState', value: TORQUE_STATES.COOLDOWN }] },
+        { id: 'spike1', sticky: true, conditions: [{ type: 'torqueSpikeCount', operator: '>=', value: 1 }] },
+        { id: 'rec1', sticky: false, conditions: [{ type: 'torqueRecovered' }] }
+      ]
+    },
+    systems: { flywheel, energyManager, torque: activeTorque },
+    events
+  });
+
+  const game = createGame({
+    config: GAME_CONFIG,
+    input,
+    events,
+    systems: [flywheel, energyManager, activeTorque, opPuzzle],
+    onRestart: (ctx) => {
+      flywheel.reset(ctx);
+      energyManager.reset({ resetFlywheel: false }, ctx);
+      activeTorque.reset(ctx);
+      opPuzzle.reset(ctx);
+    }
+  });
+  game.init();
+  game.start({ startLoop: false });
+
+  // At t=1.0s charging: instability === 50 (normal)
+  input.handleKeyDown('Space', false);
+  game.step(1.0);
+  let snap = opPuzzle.getSnapshot();
+  assert.equal(snap.byId.eq50.completed, true);
+  assert.equal(snap.byId.le50.completed, true);
+  assert.equal(snap.byId.ne50.completed, false);
+  assert.equal(snap.byId.lt70.completed, true);
+  assert.equal(snap.byId.ge60.completed, false);
+
+  // At t=1.3s: instability === 65 (warning state -> torque:warningStarted reevaluates immediately)
+  game.step(0.3);
+  snap = opPuzzle.getSnapshot();
+  assert.equal(snap.byId.ge60.completed, true);
+  assert.equal(snap.byId.gt50.completed, true);
+  assert.equal(snap.byId.isWarn.completed, true);
+
+  // Push to spike #1 -> disrupted state + spike1 completed
+  game.step(0.8);
+  snap = opPuzzle.getSnapshot();
+  assert.equal(snap.byId.isDisrupted.completed, true);
+  assert.equal(snap.byId.spike1.completed, true);
+  assert.equal(snap.byId.rec1.completed, false);
+
+  // Duplicate manual spike event does NOT increment authoritative spike count
+  events.emit('torque:spikeTriggered', { spikeCount: 1 });
+  assert.equal(activeTorque.getSpikeCount(), 1);
+
+  // Advance into cooldown (0.2s disrupted -> cooldown)
+  game.step(0.2);
+  snap = opPuzzle.getSnapshot();
+  assert.equal(snap.byId.isCooldown.completed, true);
+  assert.equal(snap.byId.rec1.completed, false);
+
+  // Advance past cooldown -> torque:recovered sets torqueRecovered === true
+  game.step(0.35);
+  snap = opPuzzle.getSnapshot();
+  assert.equal(snap.byId.rec1.completed, true);
+
+  // Restart clears recovery history and restores initial puzzle state
+  game.restart();
+  assert.equal(activeTorque.getSnapshot().recovered, false);
+  assert.equal(activeTorque.getSnapshot().recoveredCount, 0);
+  snap = opPuzzle.getSnapshot();
+  assert.equal(snap.byId.rec1.completed, false);
+  assert.equal(snap.byId.spike1.completed, false);
+
+  game.destroy();
+});
+
+test('torqueSpikeLimit failure triggers once with custom reason, unconfigured chambers stay safe, and warning/recovery events reevaluate', () => {
+  const events = createEventBus();
+  const input = createInputController(GAME_CONFIG.inputBindings);
+  const flywheel = createFlywheelSystem({ events });
+  const energyManager = createEnergyManager({ flywheel, events });
+  const torque = createTorqueSystem({
+    flywheel,
+    energyManager,
+    events,
+    config: {
+      ...TORQUE_CONFIG,
+      enabled: true,
+      warningThreshold: 50,
+      criticalThreshold: 100,
+      baseAccumulationRate: 100,
+      disruptionDurationSeconds: 0.1,
+      cooldownDurationSeconds: 0.2,
+      postSpikeInstability: 20
+    }
+  });
+
+  const customReason = 'The machine suffered too many backspin spikes.';
+  const puzzle = createPuzzleSystem({
+    puzzle: {
+      id: 'torque-failure-test',
+      objectives: [
+        { id: 'warn-obj', sticky: true, conditions: [{ type: 'torqueState', value: TORQUE_STATES.WARNING }] },
+        { id: 'rec-obj', sticky: true, conditions: [{ type: 'torqueRecovered' }] },
+        { id: 'finish-coil', conditions: [{ type: 'flywheelEnergy', minEnergy: 95 }] }
+      ],
+      failureConditions: [{ type: 'torqueSpikeLimit', value: 2, reason: customReason }]
+    },
+    systems: { flywheel, energyManager, torque },
+    events
+  });
+
+  const unconfiguredPuzzle = createPuzzleSystem({
+    puzzle: {
+      id: 'torque-safe-test',
+      objectives: [{ id: 'rec', conditions: [{ type: 'torqueRecovered' }] }]
+    },
+    systems: { flywheel, energyManager, torque },
+    events
+  });
+
+  let failedEvents = 0;
+  let lastFail = null;
+  events.on('puzzle:failed', (p) => {
+    if (p.puzzleId === 'torque-failure-test') {
+      failedEvents += 1;
+      lastFail = p;
+    }
+  });
+
+  const baselineWarnListeners = events.listenerCount('torque:warningStarted');
+  const game = createGame({
+    config: GAME_CONFIG,
+    input,
+    events,
+    systems: [flywheel, energyManager, torque, puzzle],
+    onRestart: (ctx) => {
+      flywheel.reset(ctx);
+      energyManager.reset({ resetFlywheel: false }, ctx);
+      torque.reset(ctx);
+      puzzle.reset(ctx);
+      unconfiguredPuzzle.reset(ctx);
+    }
+  });
+
+  game.init();
+  unconfiguredPuzzle.init({ events, state: game.getState() });
+  assert.equal(events.listenerCount('torque:warningStarted'), baselineWarnListeners + 2);
+  game.start({ startLoop: false });
+
+  // Warning event directly triggers immediate reevaluation on active objective
+  input.handleKeyDown('Space', false);
+  game.step(0.6); // 60 instability -> warningStarted
+  assert.equal(puzzle.isObjectiveCompleted('warn-obj'), true);
+
+  // Spike #1 -> recovery completes unconfiguredPuzzle and rec-obj without failing limit=2
+  game.step(0.5); // spike #1
+  assert.equal(torque.getSpikeCount(), 1);
+  assert.equal(puzzle.isFailed(), false);
+  game.step(0.35); // recovers from spike #1
+  unconfiguredPuzzle.update(0.35, { state: { isRunning: () => true }, events });
+  assert.equal(puzzle.isObjectiveCompleted('rec-obj'), true);
+  assert.equal(unconfiguredPuzzle.isCompleted(), true);
+
+  // Release Space, then charge into spike #2 -> triggers torqueSpikeLimit === 2 once
+  input.handleKeyUp('Space');
+  game.step(0.05);
+  input.handleKeyDown('Space', false);
+  game.step(1.0);
+  unconfiguredPuzzle.update(1.0, { state: { isRunning: () => true }, events });
+  assert.equal(torque.getSpikeCount(), 2);
+  assert.equal(puzzle.isFailed(), true);
+  assert.equal(failedEvents, 1);
+  assert.equal(lastFail.reason, customReason);
+  assert.equal(unconfiguredPuzzle.isFailed(), false);
+
+  // Duplicate spike events do not emit duplicate failure
+  events.emit('torque:spikeTriggered', { spikeCount: 2 });
+  assert.equal(failedEvents, 1);
+
+  // Full restart restores objectives & failure status cleanly
+  game.restart();
+  assert.equal(puzzle.isFailed(), false);
+  assert.equal(puzzle.isObjectiveCompleted('warn-obj'), false);
+  assert.equal(puzzle.isObjectiveCompleted('rec-obj'), false);
+  assert.equal(torque.getSpikeCount(), 0);
+
+  unconfiguredPuzzle.destroy();
+  game.destroy();
+  assert.equal(events.listenerCount('torque:warningStarted'), baselineWarnListeners);
+  assert.equal(events.listenerCount('torque:recovered'), 0);
+  assert.equal(events.listenerCount('torque:reset'), 0);
+});
+
+test('bootstrapGame keeps DEFAULT_DEMO_PUZZLE intact, disables torque by default, and preserves torque -> puzzle ordering', () => {
+  const noop = () => {};
+  const fakeCtx = new Proxy(
+    {
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      measureText: () => ({ width: 0 }),
+      createRadialGradient: () => ({ addColorStop: noop }),
+      createLinearGradient: () => ({ addColorStop: noop })
+    },
+    {
+      get(target, prop) {
+        return prop in target ? target[prop] : noop;
+      }
+    }
+  );
+  const fakeCanvas = {
+    width: 960,
+    height: 540,
+    dataset: {},
+    style: {},
+    addEventListener: noop,
+    removeEventListener: noop,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 540 }),
+    getContext: (type) => (type === '2d' ? fakeCtx : null)
+  };
+  const fakeDoc = {
+    getElementById: (id) => (id === GAME_CONFIG.canvasId ? fakeCanvas : null)
+  };
+  const fakeWin = {
+    devicePixelRatio: 1,
+    addEventListener: noop,
+    removeEventListener: noop
+  };
+
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = noop;
+
+  try {
+    const instance = bootstrapGame({ doc: fakeDoc, win: fakeWin });
+    assert.equal(instance.torque.isEnabled(), false);
+    assert.equal(instance.puzzle.getSnapshot().id, DEFAULT_DEMO_PUZZLE.id);
+    assert.equal(instance.puzzle.isFailed(), false);
+
+    const order = instance.getSystemOrder();
+    assert.ok(order.indexOf('torque') < order.indexOf('puzzle'));
+
+    // Torque disabled chamber remains completely unaffected even on spurious torque events.
+    instance.events.emit('torque:spikeTriggered', { spikeCount: 5 });
+    assert.equal(instance.puzzle.isFailed(), false);
+
+    instance.destroy();
+    assert.equal(instance.events.listenerCount('torque:spikeTriggered'), 0);
+  } finally {
+    if (prevRaf === undefined) {
+      delete globalThis.requestAnimationFrame;
+    } else {
+      globalThis.requestAnimationFrame = prevRaf;
+    }
+    if (prevCancelRaf === undefined) {
+      delete globalThis.cancelAnimationFrame;
+    } else {
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  }
 });

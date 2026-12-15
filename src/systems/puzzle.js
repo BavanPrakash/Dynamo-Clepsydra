@@ -1,4 +1,5 @@
 import { PUZZLE_CONFIG } from '../core/config.js';
+import { TORQUE_STATES } from './torque.js';
 
 export const PUZZLE_STATUS = Object.freeze({
   IDLE: 'idle',
@@ -17,6 +18,64 @@ function assertNonEmptyString(value, label) {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw new TypeError(`${label} must be a non-empty string.`);
   }
+}
+
+function assertFiniteNumber(value, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new TypeError(`${label} must be a finite number, received ${value}.`);
+  }
+}
+
+const VALID_COMPARISON_OPERATORS = new Set(['>', '>=', '<', '<=', '===', '==', '!==', '!=']);
+const VALID_TORQUE_STATES = new Set(Object.values(TORQUE_STATES));
+
+function assertValidOperator(operator, label) {
+  if (operator === undefined) {
+    return '>=';
+  }
+  if (typeof operator !== 'string') {
+    throw new TypeError(`${label} operator must be a string.`);
+  }
+  if (!VALID_COMPARISON_OPERATORS.has(operator)) {
+    throw new RangeError(`Unsupported ${label} comparison operator: "${operator}".`);
+  }
+  return operator;
+}
+
+function compareNumeric(actual, operator, expected) {
+  if (typeof actual !== 'number' || !Number.isFinite(actual)) {
+    return false;
+  }
+  switch (operator) {
+    case '>':
+      return actual > expected;
+    case '>=':
+      return actual >= expected;
+    case '<':
+      return actual < expected;
+    case '<=':
+      return actual <= expected;
+    case '===':
+    case '==':
+      return actual === expected;
+    case '!==':
+    case '!=':
+      return actual !== expected;
+    default:
+      return false;
+  }
+}
+
+function getActiveTorqueSnapshot(systems) {
+  const torqueSystem = systems?.torque;
+  if (!torqueSystem) {
+    return null;
+  }
+  const snap = torqueSystem.getSnapshot?.();
+  if (!snap || !snap.enabled) {
+    return null;
+  }
+  return snap;
 }
 
 function evaluateVesselLevel(condition, { systems }) {
@@ -182,6 +241,54 @@ function evaluateShadowCaught(_condition, { systems }) {
   return Boolean(snap.enabled && snap.caught);
 }
 
+function evaluateTorqueInstability(condition, { systems }) {
+  const snap = getActiveTorqueSnapshot(systems);
+  if (!snap) {
+    return false;
+  }
+  const target = condition.value ?? condition.threshold;
+  const operator = condition.operator ?? '>=';
+  return compareNumeric(snap.instability, operator, target);
+}
+
+function evaluateTorqueState(condition, { systems }) {
+  const snap = getActiveTorqueSnapshot(systems);
+  if (!snap) {
+    return false;
+  }
+  const expectedState = condition.value ?? condition.state;
+  return snap.state === expectedState;
+}
+
+function evaluateTorqueSpikeCount(condition, { systems }) {
+  const snap = getActiveTorqueSnapshot(systems);
+  if (!snap) {
+    return false;
+  }
+  const target = condition.value ?? condition.count;
+  const operator = condition.operator ?? '>=';
+  return compareNumeric(snap.spikeCount, operator, target);
+}
+
+function evaluateTorqueRecovered(condition, { systems }) {
+  const snap = getActiveTorqueSnapshot(systems);
+  if (!snap) {
+    return false;
+  }
+  const minCount = condition.minCount ?? condition.value ?? 1;
+  return Boolean(snap.recovered && (snap.recoveredCount ?? 0) >= minCount);
+}
+
+function evaluateTorqueSpikeLimit(condition, { systems }) {
+  const snap = getActiveTorqueSnapshot(systems);
+  if (!snap) {
+    return false;
+  }
+  const limit = condition.value ?? condition.limit ?? condition.maxSpikes;
+  const operator = condition.operator ?? '>=';
+  return compareNumeric(snap.spikeCount, operator, limit);
+}
+
 function evaluateCustom(condition, payload) {
   return Boolean(condition.predicate(payload));
 }
@@ -197,11 +304,17 @@ export const DEFAULT_CONDITION_EVALUATORS = Object.freeze({
   playerInZone: evaluatePlayerInZone,
   interactionTriggered: evaluateInteractionTriggered,
   shadowCaught: evaluateShadowCaught,
+  torqueInstability: evaluateTorqueInstability,
+  torqueState: evaluateTorqueState,
+  torqueSpikeCount: evaluateTorqueSpikeCount,
+  torqueRecovered: evaluateTorqueRecovered,
+  torqueSpikeLimit: evaluateTorqueSpikeLimit,
   custom: evaluateCustom
 });
 
 const DEFAULT_FAILURE_REASONS = Object.freeze({
-  shadowCaught: 'Caught by the trailing shadow.'
+  shadowCaught: 'Caught by the trailing shadow.',
+  torqueSpikeLimit: 'Backspin torque exceeded safe limits.'
 });
 
 function sortTopologically(objectives, byId) {
@@ -246,6 +359,42 @@ function normalizeCondition(condition, evaluators) {
   }
   if (condition.type === 'custom' && typeof condition.predicate !== 'function') {
     throw new TypeError('Custom condition requires a predicate function.');
+  }
+  if (condition.type === 'torqueInstability') {
+    assertValidOperator(condition.operator, 'torqueInstability');
+    const threshold = condition.value ?? condition.threshold;
+    assertFiniteNumber(threshold, 'torqueInstability threshold');
+    if (threshold < 0) {
+      throw new RangeError('torqueInstability threshold must be non-negative.');
+    }
+  } else if (condition.type === 'torqueState') {
+    const targetState = condition.value ?? condition.state;
+    assertNonEmptyString(targetState, 'torqueState value');
+    if (!VALID_TORQUE_STATES.has(targetState)) {
+      throw new RangeError(`Invalid torqueState value: "${targetState}".`);
+    }
+  } else if (condition.type === 'torqueSpikeCount') {
+    assertValidOperator(condition.operator, 'torqueSpikeCount');
+    const count = condition.value ?? condition.count;
+    assertFiniteNumber(count, 'torqueSpikeCount value');
+    if (count < 0) {
+      throw new RangeError('torqueSpikeCount value must be non-negative.');
+    }
+  } else if (condition.type === 'torqueRecovered') {
+    const minCount = condition.minCount ?? condition.value;
+    if (minCount !== undefined) {
+      assertFiniteNumber(minCount, 'torqueRecovered minCount');
+      if (minCount < 1) {
+        throw new RangeError('torqueRecovered minCount must be at least 1.');
+      }
+    }
+  } else if (condition.type === 'torqueSpikeLimit') {
+    assertValidOperator(condition.operator, 'torqueSpikeLimit');
+    const limit = condition.value ?? condition.limit ?? condition.maxSpikes;
+    assertFiniteNumber(limit, 'torqueSpikeLimit value');
+    if (limit < 1) {
+      throw new RangeError('torqueSpikeLimit value must be at least 1.');
+    }
   }
   return Object.freeze({ ...condition });
 }
@@ -354,7 +503,12 @@ const REEVALUATION_EVENTS = Object.freeze([
   'energy:low',
   'energy:restored',
   'shadow:caught',
-  'shadow:reset'
+  'shadow:reset',
+  'torque:warningStarted',
+  'torque:warningEnded',
+  'torque:spikeTriggered',
+  'torque:recovered',
+  'torque:reset'
 ]);
 
 /**

@@ -139,6 +139,8 @@ export function createTorqueSystem({
   let activeObstacles = [...obstacles];
   let activeBounds = bounds ? { ...bounds } : null;
   let warningActive = false;
+  let recovered = false;
+  let recoveredCount = 0;
   let releasePending = false;
   let simulationTime = 0;
   let lastContext = null;
@@ -187,6 +189,8 @@ export function createTorqueSystem({
       chargingLocked: isChargingLocked(),
       releasePending,
       warningActive,
+      recovered,
+      recoveredCount,
       simulationTime
     });
   }
@@ -238,6 +242,8 @@ export function createTorqueSystem({
     remainingCooldown = 0;
     const stillInWarning = instability >= settings.warningThreshold;
     torqueState = stillInWarning ? TORQUE_STATES.WARNING : TORQUE_STATES.NORMAL;
+    recovered = true;
+    recoveredCount += 1;
 
     if (stillInWarning && !warningActive) {
       warningActive = true;
@@ -376,6 +382,7 @@ export function createTorqueSystem({
     spikeCount += 1;
     torqueState = TORQUE_STATES.DISRUPTED;
     remainingDisruption = settings.disruptionDurationSeconds;
+    recovered = false;
     releasePending = Boolean(chargeHeld);
 
     flywheel?.stopCharging?.(ctx, 'backspin');
@@ -440,6 +447,8 @@ export function createTorqueSystem({
       lastRecoilDirection = null;
       lastRecoilDisplacement = null;
       warningActive = false;
+      recovered = false;
+      recoveredCount = 0;
       releasePending = false;
       flywheel?.setChargingLocked?.(false, ctxOverride);
     }
@@ -578,6 +587,8 @@ export function createTorqueSystem({
     lastRecoilDirection = null;
     lastRecoilDisplacement = null;
     warningActive = false;
+    recovered = false;
+    recoveredCount = 0;
     releasePending = false;
     simulationTime = 0;
 
