@@ -21,6 +21,7 @@ import {
   createTorqueHudLayer,
   getTorqueHudLayout
 } from './torque.js';
+import { createAudioHudLayer, getAudioHudLayout, hitTestAudioToggleButton } from './audio.js';
 import {
   PAUSE_BUTTON_IDS,
   PAUSE_CONTROL_HINTS,
@@ -59,6 +60,9 @@ export {
   createTorqueEffectsLayer,
   createTorqueHudLayer,
   getTorqueHudLayout,
+  createAudioHudLayer,
+  getAudioHudLayout,
+  hitTestAudioToggleButton,
   PAUSE_BUTTON_IDS,
   PAUSE_CONTROL_HINTS,
   createPauseMenuController,

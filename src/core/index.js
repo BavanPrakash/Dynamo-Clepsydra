@@ -13,8 +13,10 @@ export {
   GATE_CONFIG,
   PUZZLE_CONFIG,
   SHADOW_CONFIG,
-  TORQUE_CONFIG
+  TORQUE_CONFIG,
+  AUDIO_CONFIG
 } from './config.js';
+export { createAudioManager, bindBrowserAudioUnlock } from './audio.js';
 export { createEventBus } from './events.js';
 export { GAME_MODES, createGameState } from './state.js';
 export { normalizeCanvasPoint, createInputController, bindBrowserInput } from './input.js';

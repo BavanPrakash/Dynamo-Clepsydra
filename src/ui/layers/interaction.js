@@ -1,4 +1,5 @@
 import { INTERACTION_CONFIG, PUZZLE_CONFIG } from '../../core/config.js';
+import { getAudioHudLayout } from './audio.js';
 import { getTorqueHudLayout } from './torque.js';
 import {
   drawIndustrialPanel,
@@ -35,6 +36,16 @@ function collectHudKeepouts(state, config, canvasW, canvasH) {
       top: Math.max(0, torqueRect.y - gap),
       right: torqueRect.x + torqueRect.width + gap,
       bottom: Math.min(canvasH, torqueRect.y + torqueRect.height + gap)
+    });
+  }
+
+  if (state?.systems?.audio?.enabled) {
+    const audioRect = getAudioHudLayout(config);
+    keepouts.push({
+      left: Math.max(0, audioRect.x - gap),
+      top: Math.max(0, audioRect.y - gap),
+      right: audioRect.x + audioRect.width + gap,
+      bottom: audioRect.y + audioRect.height + gap
     });
   }
 

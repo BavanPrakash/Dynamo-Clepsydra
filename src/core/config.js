@@ -11,7 +11,8 @@ export const INPUT_BINDINGS = Object.freeze({
   interact: Object.freeze(['KeyE']),
   interactGate: Object.freeze(['KeyE', 'Enter']),
   pause: Object.freeze(['Escape', 'KeyP']),
-  restart: Object.freeze(['KeyR'])
+  restart: Object.freeze(['KeyR']),
+  toggleMute: Object.freeze(['KeyM'])
 });
 
 export const PLAYER_CONFIG = Object.freeze({
@@ -164,6 +165,14 @@ export const TORQUE_CONFIG = Object.freeze({
   recoilDurationSeconds: 0.25
 });
 
+export const AUDIO_CONFIG = Object.freeze({
+  enabled: true,
+  masterVolume: 0.55,
+  muted: false,
+  maxConcurrentVoices: 12,
+  muteAction: 'toggleMute'
+});
+
 export const GAME_CONFIG = Object.freeze({
   id: 'dynamo-clepsydra',
   title: 'Dynamo Clepsydra',
@@ -190,5 +199,6 @@ export const GAME_CONFIG = Object.freeze({
   gate: GATE_CONFIG,
   puzzle: PUZZLE_CONFIG,
   shadow: SHADOW_CONFIG,
-  torque: TORQUE_CONFIG
+  torque: TORQUE_CONFIG,
+  audio: AUDIO_CONFIG
 });

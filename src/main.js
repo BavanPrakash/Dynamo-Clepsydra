@@ -1,6 +1,8 @@
 import {
   GAME_CONFIG,
+  bindBrowserAudioUnlock,
   bindBrowserInput,
+  createAudioManager,
   createCamera,
   createEventBus,
   createGame,
@@ -20,11 +22,13 @@ import {
   createPuzzleSystem,
   createShadowSystem,
   createSiphonSystem,
+  createTorqueAudioController,
   createTorqueSystem,
   createWaterVesselSystem
 } from './systems/index.js';
 import {
   UI_LAYER,
+  createAudioHudLayer,
   createCanvasRenderer,
   createFlywheelHudLayer,
   createFailureOverlayLayer,
@@ -302,6 +306,7 @@ export function bootstrapGame({
   includeSiphons = true,
   includeGates = true,
   includeTorque = true,
+  includeAudio = true,
   includeShadow = true,
   includePuzzle = true,
   worldLayerOptions = {},
@@ -316,6 +321,8 @@ export function bootstrapGame({
   torqueOptions = {},
   torqueEffectsLayerOptions = {},
   torqueHudOptions = {},
+  audioOptions = {},
+  audioHudOptions = {},
   shadowOptions = {},
   shadowLayerOptions = {},
   puzzleOptions = {},
@@ -410,6 +417,21 @@ export function bootstrapGame({
           config: GAME_CONFIG.torque,
           events,
           ...torqueOptions
+        })
+      : null;
+  const audioManager = includeAudio
+    ? createAudioManager({
+        config: GAME_CONFIG.audio,
+        events,
+        ...audioOptions
+      })
+    : null;
+  const torqueAudioController =
+    audioManager && torqueSystem
+      ? createTorqueAudioController({
+          audio: audioManager,
+          torque: torqueSystem,
+          events
         })
       : null;
   const shadowSystem =
@@ -531,6 +553,17 @@ export function bootstrapGame({
     });
   }
 
+  const audioHudLayer =
+    audioManager && !pipeline.hasLayer('ui-audio-hud')
+      ? createAudioHudLayer(audioHudOptions)
+      : null;
+  if (audioHudLayer) {
+    pipeline.register('ui', audioHudLayer, {
+      id: 'ui-audio-hud',
+      order: 22
+    });
+  }
+
   const terminalOverlays =
     includePuzzle && includeTerminalOverlays
       ? createTerminalOverlayController({ config: GAME_CONFIG })
@@ -571,6 +604,14 @@ export function bootstrapGame({
     controller: input,
     config: GAME_CONFIG
   });
+  const unbindAudioUnlock = audioManager
+    ? bindBrowserAudioUnlock({
+        targetWindow: win,
+        canvas,
+        audio: audioManager,
+        getState: () => state
+      })
+    : () => {};
 
   const movementSystem = includePlayer
     ? systems.find((system) => system?.name === 'movement') ?? createMovementSystem({ player })
@@ -606,6 +647,9 @@ export function bootstrapGame({
   if (torqueSystem && !systems.some((system) => system?.name === 'torque')) {
     engineSystems.push(torqueSystem);
   }
+  if (torqueAudioController && !systems.some((system) => system?.name === 'torqueAudio')) {
+    engineSystems.push(torqueAudioController);
+  }
   if (shadowSystem && !systems.some((system) => system?.name === 'shadow')) {
     engineSystems.push(shadowSystem);
   }
@@ -628,6 +672,12 @@ export function bootstrapGame({
   }
   if (torqueEffectsLayer) {
     controllerResetList.push({ reset: () => torqueEffectsLayer.reset() });
+  }
+  if (torqueAudioController) {
+    controllerResetList.push(torqueAudioController);
+  }
+  if (audioManager) {
+    controllerResetList.push({ reset: (ctx) => audioManager.reset(ctx?.state) });
   }
 
   const onRestart = createChamberResetHandler({
@@ -670,9 +720,12 @@ export function bootstrapGame({
   const destroy = () => {
     win.removeEventListener?.('resize', onResize);
     unbindInput();
+    unbindAudioUnlock();
     torqueEffectsLayer?.destroy?.();
     torqueHudLayer?.destroy?.();
+    audioHudLayer?.destroy?.();
     game.destroy();
+    audioManager?.destroy?.();
   };
 
   win.addEventListener?.('beforeunload', destroy, { once: true });
@@ -696,6 +749,8 @@ export function bootstrapGame({
     siphons: siphonSystem,
     gates: gateSystem,
     torque: torqueSystem,
+    audio: audioManager,
+    torqueAudio: torqueAudioController,
     shadow: shadowSystem,
     puzzle: puzzleSystem,
     restart: game.restart,
