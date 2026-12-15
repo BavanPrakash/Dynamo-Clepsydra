@@ -50,7 +50,8 @@ export function createFlywheelSystem({
     throw new RangeError('Flywheel chargeRatePerSecond must be positive.');
   }
 
-  let energy = initialEnergy;
+  let initialEnergyValue = initialEnergy;
+  let energy = initialEnergyValue;
   let charging = false;
   let chargingLocked = false;
   let holdingInput = false;
@@ -75,6 +76,7 @@ export function createFlywheelSystem({
     const progress = getProgress();
     return Object.freeze({
       energy,
+      initialEnergy: initialEnergyValue,
       minEnergy,
       maxEnergy,
       chargeRatePerSecond: resolvedChargeRate,
@@ -284,12 +286,24 @@ export function createFlywheelSystem({
     return true;
   }
 
+  function setInitialEnergy(amount) {
+    assertFiniteNumber(amount, 'Flywheel initialEnergy');
+    if (amount < minEnergy || amount > maxEnergy) {
+      throw new RangeError(
+        `initialEnergy (${amount}) must be within [${minEnergy}, ${maxEnergy}].`
+      );
+    }
+    initialEnergyValue = amount;
+    syncSlice();
+    return initialEnergyValue;
+  }
+
   function reset(ctxOverride = lastContext) {
     lastChargingState = charging;
     charging = false;
     chargingLocked = false;
     holdingInput = false;
-    energy = initialEnergy;
+    energy = initialEnergyValue;
     fullyCharged = energy >= maxEnergy;
     fullEmittedForCycle = fullyCharged;
 
@@ -323,6 +337,8 @@ export function createFlywheelSystem({
     consumeEnergy,
     reset,
     getEnergy: () => energy,
+    getInitialEnergy: () => initialEnergyValue,
+    setInitialEnergy,
     getMinEnergy: () => minEnergy,
     getMaxEnergy: () => maxEnergy,
     getSnapshot

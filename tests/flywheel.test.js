@@ -9,7 +9,7 @@ import {
   createGame,
   createInputController
 } from '../src/core/index.js';
-import { createFlywheelSystem } from '../src/systems/index.js';
+import { createEnergyManager, createFlywheelSystem } from '../src/systems/index.js';
 import { createCanvasRenderer, createFlywheelHudLayer } from '../src/ui/index.js';
 
 function createMockContext2D() {
@@ -306,6 +306,81 @@ test('Flywheel HUD renders screen-space percentage, control hint, charging, and 
   renderer.render(game.getState(), 0);
   assert.ok(texts.some((t) => t.text === '100%'));
   assert.ok(texts.some((t) => t.text === 'FULL'));
+
+  game.destroy();
+});
+
+test('flywheel.setInitialEnergy validates bounds, preserves live energy, clears locks on reset, and coordinates with EnergyManager', () => {
+  const events = createEventBus();
+  const input = createInputController();
+  const flywheel = createFlywheelSystem({ events });
+  const energyManager = createEnergyManager({ flywheel, events });
+  const game = createGame({
+    config: GAME_CONFIG,
+    events,
+    input,
+    systems: [flywheel, energyManager]
+  });
+  game.init();
+  game.start({ startLoop: false });
+
+  // 1. Default initial energy matches FLYWHEEL_CONFIG
+  assert.equal(flywheel.getInitialEnergy(), FLYWHEEL_CONFIG.initialEnergy);
+  assert.equal(flywheel.getSnapshot().initialEnergy, FLYWHEEL_CONFIG.initialEnergy);
+
+  // 2-3. Rejects invalid non-finite / out-of-range initialEnergy inputs cleanly
+  assert.throws(() => flywheel.setInitialEnergy(-1), RangeError);
+  assert.throws(() => flywheel.setInitialEnergy(101), RangeError);
+  assert.throws(() => flywheel.setInitialEnergy(Number.NaN), TypeError);
+  assert.throws(() => flywheel.setInitialEnergy(Number.POSITIVE_INFINITY), TypeError);
+  assert.throws(() => flywheel.setInitialEnergy('50'), TypeError);
+  assert.equal(flywheel.getInitialEnergy(), FLYWHEEL_CONFIG.initialEnergy);
+
+  // 4. Charging and lockout active -> calling setInitialEnergy does NOT mutate current energy
+  input.handleKeyDown('Space', false);
+  game.step(1.0); // current energy = 20, charging = true
+  assert.equal(flywheel.getEnergy(), 20);
+  assert.equal(flywheel.getSnapshot().charging, true);
+
+  assert.equal(flywheel.setInitialEnergy(45), 45);
+  assert.equal(flywheel.getInitialEnergy(), 45);
+  assert.equal(flywheel.getSnapshot().initialEnergy, 45);
+  assert.equal(flywheel.getEnergy(), 20); // live energy untouched
+
+  // Lockout active prior to reset
+  flywheel.setChargingLocked(true);
+  assert.equal(flywheel.isChargingLocked(), true);
+
+  // 5-8. Reset restores new initialEnergy, clears charging & lockout, and cooperates with energyManager.reset({ resetFlywheel: false })
+  flywheel.reset();
+  energyManager.reset({ resetFlywheel: false });
+  assert.equal(flywheel.getEnergy(), 45);
+  assert.equal(flywheel.getSnapshot().charging, false);
+  assert.equal(flywheel.getSnapshot().holdingInput, false);
+  assert.equal(flywheel.isChargingLocked(), false);
+  assert.equal(energyManager.getAvailableEnergy(), 45);
+  assert.equal(energyManager.isLowEnergy(), false);
+
+  // Calling energyManager.reset({ resetFlywheel: false }) alone must not alter initialEnergy or reset energy
+  const consumeRes = energyManager.consume(35, { source: 'test-drain' });
+  assert.equal(consumeRes.success, true);
+  assert.equal(flywheel.getEnergy(), 10);
+  energyManager.reset({ resetFlywheel: false });
+  assert.equal(flywheel.getEnergy(), 10);
+  assert.equal(flywheel.getInitialEnergy(), 45);
+
+  // 9. Repeated reset and charging continue working seamlessly after reconfiguration
+  flywheel.reset();
+  assert.equal(flywheel.getEnergy(), 45);
+  input.handleKeyDown('Space', false);
+  game.step(1.0);
+  assert.equal(flywheel.getEnergy(), 65);
+
+  // Full boundary (100) also sets fullyCharged cleanly on reset
+  flywheel.setInitialEnergy(100);
+  flywheel.reset();
+  assert.equal(flywheel.getEnergy(), 100);
+  assert.equal(flywheel.getSnapshot().fullyCharged, true);
 
   game.destroy();
 });
