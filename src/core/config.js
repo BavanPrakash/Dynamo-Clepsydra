@@ -115,6 +115,7 @@ export const GATE_CONFIG = Object.freeze({
   defaultPriority: 3,
   defaultOpen: false,
   requireProximityForClick: true,
+  restoreSiphonOnRemove: true,
   cooldownSeconds: 0.15,
   animationSpeed: 10
 });

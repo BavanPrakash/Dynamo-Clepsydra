@@ -368,11 +368,11 @@ export function bootstrapGame({
   if (includePlayer && !systems.some((system) => system?.name === 'movement')) {
     engineSystems.push(createMovementSystem({ player }));
   }
-  if (interaction && !systems.some((system) => system?.name === 'interaction')) {
-    engineSystems.push(interaction);
-  }
   if (gateSystem && !systems.some((system) => system?.name === 'gates')) {
     engineSystems.push(gateSystem);
+  }
+  if (interaction && !systems.some((system) => system?.name === 'interaction')) {
+    engineSystems.push(interaction);
   }
   if (flywheel && !systems.some((system) => system?.name === 'flywheel')) {
     engineSystems.push(flywheel);

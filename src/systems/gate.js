@@ -40,6 +40,8 @@ export function createGateSystem({
 
   const requireProximityForClick =
     config.requireProximityForClick ?? GATE_CONFIG.requireProximityForClick;
+  const restoreSiphonOnRemove =
+    config.restoreSiphonOnRemove ?? GATE_CONFIG.restoreSiphonOnRemove;
   const cooldownSeconds = config.cooldownSeconds ?? GATE_CONFIG.cooldownSeconds;
 
   /** @type {Array<ReturnType<typeof createGate>>} */
@@ -52,6 +54,7 @@ export function createGateSystem({
   let hoveredGateId = null;
   let cooldownRemaining = 0;
   let lastContext = null;
+  let unbindBusListeners = null;
 
   function resolveEvents(ctxOverride) {
     return ctxOverride?.events ?? lastContext?.events ?? fallbackEvents;
@@ -203,7 +206,11 @@ export function createGateSystem({
     }
 
     for (let i = 0; i < snap.siphonIds.length; i += 1) {
-      siphonOwners.delete(snap.siphonIds[i]);
+      const sid = snap.siphonIds[i];
+      siphonOwners.delete(sid);
+      if (restoreSiphonOnRemove) {
+        siphons.setEnabled(sid, true, ctxOverride);
+      }
     }
 
     if (hoveredGateId === id) {
@@ -395,6 +402,27 @@ export function createGateSystem({
     }
   }
 
+  function bindEventListeners(events) {
+    if (unbindBusListeners) {
+      unbindBusListeners();
+      unbindBusListeners = null;
+    }
+    if (!events || typeof events.on !== 'function') {
+      return;
+    }
+
+    const offSiphonReset = events.on('siphon:reset', () => {
+      for (let i = 0; i < orderedGates.length; i += 1) {
+        syncControlledSiphons(orderedGates[i], lastContext);
+      }
+      syncSlice(lastContext);
+    });
+
+    unbindBusListeners = () => {
+      offSiphonReset();
+    };
+  }
+
   for (const entry of gates) {
     register(entry);
   }
@@ -403,6 +431,7 @@ export function createGateSystem({
     lastContext = ctx ?? null;
     cooldownRemaining = 0;
     hoveredGateId = null;
+    bindEventListeners(resolveEvents(ctx));
     for (let i = 0; i < orderedGates.length; i += 1) {
       syncControlledSiphons(orderedGates[i], ctx);
       syncInteractable(orderedGates[i]);
@@ -445,6 +474,10 @@ export function createGateSystem({
   }
 
   function destroy(ctxOverride = lastContext) {
+    if (unbindBusListeners) {
+      unbindBusListeners();
+      unbindBusListeners = null;
+    }
     hoveredGateId = null;
     cooldownRemaining = 0;
     syncSlice(ctxOverride);

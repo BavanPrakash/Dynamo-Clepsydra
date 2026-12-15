@@ -108,11 +108,11 @@ function createGateHarness({
     events
   });
 
-  const systems = [movement];
+  const systems = [movement, gateSystem];
   if (interaction) {
     systems.push(interaction);
   }
-  systems.push(gateSystem, waterVessels, siphonSystem);
+  systems.push(waterVessels, siphonSystem);
 
   const game = createGame({
     config: GAME_CONFIG,
@@ -404,6 +404,115 @@ test('GateLayer renders open, closed, hovered, and disabled gates without mutati
   assert.equal(waterVessels.get('v1').getLevel() < 80, true);
   assert.equal(siphonSystem.get('s2').getState(), SIPHON_STATES.DISABLED);
   assert.equal(gateSystem.get('g-disabled').isEnabled(), false);
+
+  game.destroy();
+});
+
+test('Post-init snapshots, siphonSystem.reset() synchronization, and removal cleanup remain consistent', () => {
+  const events = createEventBus();
+  const input = createInputController();
+  const player = createPlayer({ x: 300, y: 200 });
+  const movement = createMovementSystem({ player });
+  const interaction = createInteractionSystem({ player });
+  const waterVessels = createWaterVesselSystem({
+    events,
+    vessels: [
+      { id: 'v1', x: 200, y: 200, currentLevel: 80 },
+      { id: 'v2', x: 400, y: 200, currentLevel: 20 }
+    ]
+  });
+  // Siphon initially enabled:true, while gate starts closed (open:false).
+  const siphonSystem = createSiphonSystem({
+    waterVessels,
+    events,
+    siphons: [{ id: 's1', sourceId: 'v1', destinationId: 'v2', enabled: true }]
+  });
+  const gateSystem = createGateSystem({
+    siphons: siphonSystem,
+    interaction,
+    player,
+    events,
+    gates: [{ id: 'g1', x: 300, y: 200, siphonId: 's1', open: false }]
+  });
+
+  const game = createGame({
+    config: GAME_CONFIG,
+    events,
+    input,
+    systems: [movement, gateSystem, interaction, waterVessels, siphonSystem]
+  });
+
+  // Immediately after init() (before any step), all slices reflect closed gate -> disabled siphon.
+  game.init();
+  const initSnap = game.getState();
+  assert.equal(initSnap.systems.gates.byId.g1.open, false);
+  assert.equal(initSnap.systems.siphons.byId.s1.enabled, false);
+  assert.equal(initSnap.systems.siphons.byId.s1.state, SIPHON_STATES.DISABLED);
+  assert.equal(initSnap.systems.interaction.activeTarget.id, 'gate:g1');
+  assert.equal(initSnap.systems.interaction.activeTarget.prompt, 'Open Gate');
+
+  // Calling siphonSystem.reset() independently keeps s1 aligned with closed gate g1.
+  siphonSystem.reset();
+  assert.equal(siphonSystem.get('s1').isEnabled(), false);
+  assert.equal(game.getState().systems.siphons.byId.s1.enabled, false);
+
+  // Removing a closed gate restores its controlled siphon to enabled:true.
+  assert.equal(gateSystem.remove('g1'), true);
+  assert.equal(siphonSystem.get('s1').isEnabled(), true);
+
+  // Removing a siphon referenced by a gate is safe and does not throw.
+  gateSystem.register({ id: 'g2', x: 300, y: 200, siphonId: 's1', open: false });
+  assert.equal(siphonSystem.remove('s1'), true);
+  assert.doesNotThrow(() => gateSystem.open('g2'));
+
+  game.destroy();
+});
+
+test('Multi-siphon gate controls multiple routes simultaneously and mouse cooldown/same-frame prompt work', () => {
+  const { game, events, input, waterVessels, siphonSystem, gateSystem } = createGateHarness({
+    playerX: 300,
+    playerY: 220,
+    vessels: [
+      { id: 'v1', x: 100, y: 200, currentLevel: 80 },
+      { id: 'v2', x: 300, y: 200, currentLevel: 40 },
+      { id: 'v3', x: 500, y: 200, currentLevel: 10 }
+    ],
+    siphons: [
+      { id: 's1', sourceId: 'v1', destinationId: 'v2', flowRate: 10, flowCoefficient: 0.5 },
+      { id: 's2', sourceId: 'v2', destinationId: 'v3', flowRate: 10, flowCoefficient: 0.5 }
+    ],
+    gates: [
+      { id: 'g-multi', x: 300, y: 200, range: 64, siphonIds: ['s1', 's2'], open: false }
+    ],
+    requireProximityForClick: false
+  });
+
+  const rejected = [];
+  events.on('gate:rejected', (e) => rejected.push(e.reason));
+
+  // Mouse click toggles multi-siphon gate open and updates interaction prompt on the SAME frame.
+  input.handlePointerDown(0, 300, 200, true);
+  game.step(0.5);
+  input.handlePointerUp(0, 300, 200, true);
+
+  assert.equal(gateSystem.get('g-multi').isOpen(), true);
+  assert.equal(game.getState().systems.interaction.activeTarget.prompt, 'Close Gate');
+  assert.equal(siphonSystem.get('s1').getState(), SIPHON_STATES.FLOWING);
+  assert.equal(siphonSystem.get('s2').getState(), SIPHON_STATES.FLOWING);
+
+  // Total water conserved across all 3 vessels.
+  const totalWater =
+    waterVessels.get('v1').getLevel() +
+    waterVessels.get('v2').getLevel() +
+    waterVessels.get('v3').getLevel();
+  assert.ok(Math.abs(totalWater - 130) < 1e-9);
+
+  // Immediate click within cooldown (0.15s) rejects cleanly.
+  input.handlePointerDown(0, 300, 200, true);
+  game.step(0.05);
+  input.handlePointerUp(0, 300, 200, true);
+  assert.equal(rejected.includes('cooldown'), true);
+  assert.equal(gateSystem.get('g-multi').isOpen(), true);
 
   game.destroy();
 });
