@@ -1,6 +1,7 @@
 import {
   GAME_CONFIG,
   bindBrowserInput,
+  createCamera,
   createEventBus,
   createGame,
   createGameState,
@@ -9,7 +10,7 @@ import {
 import { SYSTEMS_LAYER } from './systems/index.js';
 import { ENTITIES_LAYER } from './entities/index.js';
 import { LEVELS_LAYER } from './levels/index.js';
-import { UI_LAYER, createCanvasRenderer } from './ui/index.js';
+import { UI_LAYER, createCanvasRenderer, createRenderPipeline } from './ui/index.js';
 
 export const FOUNDATION_LAYERS = Object.freeze([
   SYSTEMS_LAYER,
@@ -39,14 +40,16 @@ export function locateGameCanvas(doc = globalThis.document) {
 }
 
 /**
- * Initializes the core engine, input bindings, and Canvas 2D renderer in a
- * browser environment. Returns null when DOM APIs are unavailable.
+ * Initializes the core engine, camera, render pipeline, input bindings, and
+ * Canvas 2D renderer in a browser environment. Returns null when DOM APIs are unavailable.
  */
 export function bootstrapGame({
   doc = globalThis.document,
   win = globalThis.window,
   systems = [],
-  renderLayers = []
+  renderLayers = [],
+  camera: providedCamera,
+  pipeline: providedPipeline
 } = {}) {
   if (!doc || !win) {
     return null;
@@ -60,7 +63,21 @@ export function bootstrapGame({
   const events = createEventBus();
   const state = createGameState(GAME_CONFIG, events);
   const input = createInputController(GAME_CONFIG.inputBindings);
-  const renderer = createCanvasRenderer(canvas, GAME_CONFIG, renderLayers);
+  const camera =
+    providedCamera ??
+    createCamera({
+      viewportWidth: GAME_CONFIG.canvasWidth,
+      viewportHeight: GAME_CONFIG.canvasHeight
+    });
+  const pipeline = providedPipeline ?? createRenderPipeline();
+  const renderer = createCanvasRenderer(canvas, {
+    config: GAME_CONFIG,
+    camera,
+    pipeline,
+    dpr: win.devicePixelRatio ?? 1,
+    renderLayers
+  });
+
   const unbindInput = bindBrowserInput({
     targetWindow: win,
     canvas,
@@ -68,16 +85,32 @@ export function bootstrapGame({
     config: GAME_CONFIG
   });
 
+  const hasCameraSystem = systems.some((system) => system?.name === 'camera');
+  const engineSystems = hasCameraSystem
+    ? systems
+    : [{ name: 'camera', update: (dt) => camera.update(dt) }, ...systems];
+
   const game = createGame({
     config: GAME_CONFIG,
     events,
     state,
     input,
-    systems,
+    systems: engineSystems,
     renderer
   });
 
+  const onResize = () => {
+    const previousDpr = renderer.getDevicePixelRatio();
+    const nextDpr = renderer.resize(win.devicePixelRatio ?? 1);
+    if (nextDpr !== previousDpr) {
+      game.render(0);
+    }
+  };
+
+  win.addEventListener?.('resize', onResize);
+
   const destroy = () => {
+    win.removeEventListener?.('resize', onResize);
     unbindInput();
     game.destroy();
   };
@@ -92,6 +125,8 @@ export function bootstrapGame({
     state,
     events,
     input,
+    camera,
+    pipeline,
     renderer,
     destroy
   });
