@@ -1,5 +1,35 @@
 import { CAMERA_FOLLOW_CONFIG } from '../core/config.js';
 
+function assertFiniteNumber(value, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new TypeError(`${label} must be a finite number, received ${value}.`);
+  }
+}
+
+function normalizeWorldBounds(bounds) {
+  if (bounds === null) {
+    return null;
+  }
+  if (!bounds || typeof bounds !== 'object' || Array.isArray(bounds)) {
+    throw new TypeError('Camera worldBounds must be a bounds object or null.');
+  }
+  assertFiniteNumber(bounds.minX, 'worldBounds.minX');
+  assertFiniteNumber(bounds.minY, 'worldBounds.minY');
+  assertFiniteNumber(bounds.maxX, 'worldBounds.maxX');
+  assertFiniteNumber(bounds.maxY, 'worldBounds.maxY');
+
+  if (bounds.maxX <= bounds.minX || bounds.maxY <= bounds.minY) {
+    throw new RangeError('Camera worldBounds maxX/maxY must be greater than minX/minY.');
+  }
+
+  return Object.freeze({
+    minX: bounds.minX,
+    minY: bounds.minY,
+    maxX: bounds.maxX,
+    maxY: bounds.maxY
+  });
+}
+
 /**
  * Integrates Camera2D with player world position and frame-rate-independent
  * smoothing while preserving world bounds and camera shake decay.
@@ -15,6 +45,8 @@ export function createCameraFollowSystem({
 
   let enabled = config.enabled ?? true;
   let smoothing = config.smoothing ?? 10;
+  let activeWorldBounds =
+    config.worldBounds !== undefined ? normalizeWorldBounds(config.worldBounds) : null;
 
   function resolveTargetPosition(ctx) {
     if (target && typeof target.getPosition === 'function') {
@@ -27,10 +59,14 @@ export function createCameraFollowSystem({
     return null;
   }
 
+  function setWorldBounds(nextBounds) {
+    activeWorldBounds = normalizeWorldBounds(nextBounds);
+    camera.setBounds(activeWorldBounds);
+    return activeWorldBounds;
+  }
+
   function init(ctx) {
-    if (config.worldBounds) {
-      camera.setBounds(config.worldBounds);
-    }
+    camera.setBounds(activeWorldBounds);
     const pos = resolveTargetPosition(ctx);
     if (pos) {
       camera.setPosition(pos.x, pos.y);
@@ -68,9 +104,8 @@ export function createCameraFollowSystem({
   }
 
   function reset(ctx) {
-    if (config.worldBounds) {
-      camera.setBounds(config.worldBounds);
-    }
+    camera.resetShake?.();
+    camera.setBounds(activeWorldBounds);
     const pos = resolveTargetPosition(ctx);
     if (pos) {
       camera.setPosition(pos.x, pos.y);
@@ -83,6 +118,8 @@ export function createCameraFollowSystem({
     update,
     reset,
     setFollowEnabled,
-    setSmoothing
+    setSmoothing,
+    setWorldBounds,
+    getWorldBounds: () => activeWorldBounds
   });
 }

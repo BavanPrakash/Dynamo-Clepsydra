@@ -387,3 +387,106 @@ test('Player rendering integrates with RenderPipeline and CanvasRenderer without
 
   game.destroy();
 });
+
+test('player.setSpawn and movement.reset configure and restore spawn position and initial facing safely', () => {
+  const player = createPlayer();
+  const movement = createMovementSystem({ player });
+  const game = createGame({ config: GAME_CONFIG, systems: [movement] });
+  game.init();
+
+  // Default demo spawn and facing are preserved
+  assert.deepEqual(player.getSpawn(), {
+    x: GAME_CONFIG.player.spawnX,
+    y: GAME_CONFIG.player.spawnY,
+    facingX: 0,
+    facingY: -1
+  });
+
+  // Invalid spawn inputs are rejected cleanly
+  assert.throws(() => player.setSpawn({ x: Number.NaN, y: 100 }), TypeError);
+  assert.throws(() => player.setSpawn(100, Number.POSITIVE_INFINITY), TypeError);
+  assert.throws(() => player.setSpawn({ x: 200, y: 200, facingX: 0, facingY: 0 }), RangeError);
+  assert.throws(() => player.setSpawn('bad', 200), TypeError);
+
+  // Move player away and turn facing
+  player.setPosition(300, 300);
+  player.setFacing(1, 0);
+
+  // Updating spawn must NOT unexpectedly move current position
+  const nextSpawn = player.setSpawn({ x: 180, y: 220, facingX: 0, facingY: 1 });
+  assert.deepEqual(nextSpawn, { x: 180, y: 220, facingX: 0, facingY: 1 });
+  assert.deepEqual(player.getPosition(), { x: 300, y: 300 });
+  assert.deepEqual(player.getFacing(), { x: 1, y: 0 });
+
+  // movement.reset() uses latest spawn position AND configured initial facing
+  movement.reset();
+  assert.deepEqual(player.getPosition(), { x: 180, y: 220 });
+  assert.deepEqual(player.getFacing(), { x: 0, y: 1 });
+
+  // Explicit reset coordinates continue working, while positional setSpawn updates spawn
+  player.reset(410, 315);
+  assert.deepEqual(player.getPosition(), { x: 410, y: 315 });
+
+  player.setSpawn(520, 140, -1, 0);
+  player.reset();
+  assert.deepEqual(player.getPosition(), { x: 520, y: 140 });
+  assert.deepEqual(player.getFacing(), { x: -1, y: 0 });
+
+  game.destroy();
+});
+
+test('camera.resetShake and cameraFollow.setWorldBounds validate, clamp, and persist across reset', () => {
+  const camera = createCamera({
+    viewportWidth: 960,
+    viewportHeight: 540,
+    random: () => 1
+  });
+  const player = createPlayer({ x: 1700, y: 900 });
+  const cameraFollow = createCameraFollowSystem({ camera, target: player });
+
+  // Default camera follow bounds remain GAME_CONFIG.cameraFollow.worldBounds
+  assert.deepEqual(cameraFollow.getWorldBounds(), GAME_CONFIG.cameraFollow.worldBounds);
+
+  // Shake clears immediately via resetShake / clearShake without residual decay
+  camera.triggerShake(12, 1.0);
+  camera.update(0.1);
+  assert.ok(camera.getState().shakeOffsetX !== 0 || camera.getState().shakeOffsetY !== 0);
+
+  camera.resetShake();
+  assert.equal(camera.getState().shakeOffsetX, 0);
+  assert.equal(camera.getState().shakeOffsetY, 0);
+  camera.update(0.1);
+  assert.equal(camera.getState().shakeOffsetX, 0);
+  assert.equal(camera.getState().shakeOffsetY, 0);
+
+  camera.triggerShake(10, 0.5);
+  camera.update(0.1);
+  camera.clearShake();
+  assert.equal(camera.getState().shakeOffsetX, 0);
+
+  // Validate world bounds rejection
+  assert.throws(() => cameraFollow.setWorldBounds([]), TypeError);
+  assert.throws(() => cameraFollow.setWorldBounds({ minX: 0, minY: 0, maxX: 0, maxY: 500 }), RangeError);
+  assert.throws(() => cameraFollow.setWorldBounds({ minX: Number.NaN, minY: 0, maxX: 960, maxY: 540 }), TypeError);
+
+  // Expanding bounds & cloning prevents stale caller mutations
+  const expandedBounds = { minX: 0, minY: 0, maxX: 1920, maxY: 1080 };
+  cameraFollow.setWorldBounds(expandedBounds);
+  expandedBounds.maxX = 9999; // Caller mutation must NOT mutate internal active bounds
+  assert.equal(cameraFollow.getWorldBounds().maxX, 1920);
+
+  cameraFollow.reset();
+  assert.equal(camera.getState().x, 1920 - 480); // 1440, clamped against 1920 bounds
+
+  // Shrinking bounds immediately clamps camera position
+  cameraFollow.setWorldBounds({ minX: 0, minY: 0, maxX: 960, maxY: 540 });
+  assert.equal(camera.getState().x, 480);
+  assert.equal(camera.getState().y, 270);
+
+  // Subsequent reset continues using latest configured bounds and clears shake
+  camera.triggerShake(8, 0.5);
+  camera.update(0.05);
+  cameraFollow.reset();
+  assert.equal(camera.getState().x, 480);
+  assert.equal(camera.getState().shakeOffsetX, 0);
+});

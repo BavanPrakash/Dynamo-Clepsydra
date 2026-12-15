@@ -80,6 +80,14 @@ export function createCamera({
     shakeElapsed = 0;
   }
 
+  function resetShake() {
+    shakeIntensity = 0;
+    shakeDuration = 0;
+    shakeElapsed = 0;
+    shakeOffsetX = 0;
+    shakeOffsetY = 0;
+  }
+
   function update(dt) {
     if (shakeDuration <= 0 || dt <= 0) {
       return;
@@ -172,6 +180,8 @@ export function createCamera({
     setZoom,
     setBounds,
     triggerShake,
+    resetShake,
+    clearShake: resetShake,
     update,
     worldToScreen,
     screenToWorld,

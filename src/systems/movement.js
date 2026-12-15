@@ -90,7 +90,10 @@ export function createMovementSystem({
 
   function reset(ctx) {
     player.reset();
-    player.setFacing(0, -1);
+    if (typeof player.getSpawn === 'function') {
+      const configuredSpawn = player.getSpawn();
+      player.setFacing(configuredSpawn.facingX, configuredSpawn.facingY);
+    }
     syncSlice(ctx?.state);
   }
 

@@ -24,6 +24,8 @@ export function createPlayer({
   assertFiniteNumber(width, 'Player width');
   assertFiniteNumber(height, 'Player height');
   assertFiniteNumber(speed, 'Player speed');
+  assertFiniteNumber(facingX, 'Player facing x');
+  assertFiniteNumber(facingY, 'Player facing y');
 
   if (width <= 0 || height <= 0) {
     throw new RangeError('Player dimensions must be positive.');
@@ -31,17 +33,76 @@ export function createPlayer({
   if (speed < 0) {
     throw new RangeError('Player speed must be non-negative.');
   }
+  const initialFacingLen = Math.hypot(facingX, facingY);
+  if (initialFacingLen <= 0) {
+    throw new RangeError('Player initial facing vector must be non-zero.');
+  }
 
-  const spawn = { x, y };
+  const normalizedInitialFacingX = facingX / initialFacingLen;
+  const normalizedInitialFacingY = facingY / initialFacingLen;
+
+  const spawn = {
+    x,
+    y,
+    facingX: normalizedInitialFacingX,
+    facingY: normalizedInitialFacingY
+  };
   let posX = x;
   let posY = y;
   let velX = 0;
   let velY = 0;
   let moveSpeed = speed;
-  let dirX = facingX;
-  let dirY = facingY;
+  let dirX = normalizedInitialFacingX;
+  let dirY = normalizedInitialFacingY;
   let moving = false;
   let animationTime = 0;
+
+  function getSpawn() {
+    return Object.freeze({
+      x: spawn.x,
+      y: spawn.y,
+      facingX: spawn.facingX,
+      facingY: spawn.facingY
+    });
+  }
+
+  function setSpawn(xOrOptions, nextYArg, nextFacingXArg, nextFacingYArg) {
+    let nextX = xOrOptions;
+    let nextY = nextYArg;
+    let nextFacingX = nextFacingXArg;
+    let nextFacingY = nextFacingYArg;
+
+    if (xOrOptions && typeof xOrOptions === 'object') {
+      nextX = xOrOptions.x;
+      nextY = xOrOptions.y;
+      nextFacingX = xOrOptions.facingX;
+      nextFacingY = xOrOptions.facingY;
+    }
+
+    assertFiniteNumber(nextX, 'Player spawn x');
+    assertFiniteNumber(nextY, 'Player spawn y');
+
+    let resolvedFacingX = spawn.facingX;
+    let resolvedFacingY = spawn.facingY;
+    if (nextFacingX !== undefined || nextFacingY !== undefined) {
+      const fx = nextFacingX ?? 0;
+      const fy = nextFacingY ?? 0;
+      assertFiniteNumber(fx, 'Player spawn facing x');
+      assertFiniteNumber(fy, 'Player spawn facing y');
+      const len = Math.hypot(fx, fy);
+      if (len <= 0) {
+        throw new RangeError('Player spawn facing vector must be non-zero.');
+      }
+      resolvedFacingX = fx / len;
+      resolvedFacingY = fy / len;
+    }
+
+    spawn.x = nextX;
+    spawn.y = nextY;
+    spawn.facingX = resolvedFacingX;
+    spawn.facingY = resolvedFacingY;
+    return getSpawn();
+  }
 
   function getPosition() {
     return Object.freeze({ x: posX, y: posY });
@@ -138,6 +199,8 @@ export function createPlayer({
     posY = nextY;
     velX = 0;
     velY = 0;
+    dirX = spawn.facingX;
+    dirY = spawn.facingY;
     moving = false;
     animationTime = 0;
   }
@@ -161,6 +224,8 @@ export function createPlayer({
   return Object.freeze({
     getPosition,
     setPosition,
+    getSpawn,
+    setSpawn,
     getVelocity,
     setVelocity,
     getDimensions,
