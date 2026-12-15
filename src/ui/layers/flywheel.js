@@ -30,6 +30,9 @@ export function createFlywheelHudLayer(options = {}) {
       return;
     }
 
+    const energyState = state?.systems?.energy;
+    const isLowEnergy = Boolean(energyState?.lowEnergy);
+
     const now = elapsedSeconds ?? 0;
     const targetProgress = Math.max(0, Math.min(1, flywheel.progress ?? 0));
 
@@ -45,8 +48,9 @@ export function createFlywheelHudLayer(options = {}) {
     const isCharging = Boolean(flywheel.charging);
     const isFull = Boolean(flywheel.fullyCharged);
     const pulse = 0.5 + 0.5 * Math.sin(now * pulseFrequency);
+    const fontFamily = palette.ui.fontFamily;
 
-    // 1. Dark industrial panel frame with aged brass/cyan border.
+    // 1. Dark industrial panel frame with aged brass, cyan, or restrained low-energy warning border.
     drawIndustrialPanel(ctx, {
       x,
       y,
@@ -58,9 +62,15 @@ export function createFlywheelHudLayer(options = {}) {
         ? palette.water.cyanGlow
         : isCharging
           ? palette.metal.brassBright
-          : palette.metal.brass,
-      borderWidth: isFull || isCharging ? 1.8 : 1.4,
-      innerColor: isFull ? palette.ui.panelInnerCyan : palette.ui.panelInnerBrass
+          : isLowEnergy
+            ? palette.ui.warning
+            : palette.metal.brass,
+      borderWidth: isFull || isCharging || isLowEnergy ? 1.8 : 1.4,
+      innerColor: isFull
+        ? palette.ui.panelInnerCyan
+        : isLowEnergy && !isCharging
+          ? 'rgba(224, 123, 79, 0.26)'
+          : palette.ui.panelInnerBrass
     });
 
     // 2. Header row: title, charging/full badge, and exact energy percentage.
@@ -71,22 +81,24 @@ export function createFlywheelHudLayer(options = {}) {
     if (typeof ctx.fillText === 'function') {
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
-      ctx.font = '600 10.5px "Segoe UI", system-ui, sans-serif';
+      ctx.font = `600 10.5px ${fontFamily}`;
       ctx.fillStyle = palette.ui.parchment;
       ctx.fillText('FLYWHEEL COIL', x + padX, headerY);
 
       ctx.textAlign = 'right';
-      ctx.font = '700 11.5px "Segoe UI", system-ui, sans-serif';
+      ctx.font = `700 11.5px ${fontFamily}`;
       ctx.fillStyle = isFull
         ? palette.water.cyanGlow
         : isCharging
           ? '#a6f4ff'
-          : palette.metal.brassBright;
+          : isLowEnergy
+            ? palette.ui.warningText
+            : palette.metal.brassBright;
       ctx.fillText(pctText, x + width - padX, headerY);
 
       if (isCharging || isFull) {
         const statusLabel = isFull ? 'FULL' : 'CHARGING';
-        ctx.font = '700 9.5px "Segoe UI", system-ui, sans-serif';
+        ctx.font = `700 9.5px ${fontFamily}`;
         ctx.fillStyle = isFull ? palette.energy.arcBright : palette.water.cyanGlow;
         ctx.fillText(statusLabel, x + width - padX - 42, headerY);
       }
@@ -112,7 +124,7 @@ export function createFlywheelHudLayer(options = {}) {
     drawRoundedRectPath(ctx, barX, barY, barW, barH, 3);
     ctx.fillStyle = '#070a0f';
     ctx.fill();
-    ctx.strokeStyle = palette.metal.iron;
+    ctx.strokeStyle = isLowEnergy && !isFull ? palette.ui.warning : palette.metal.iron;
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -167,17 +179,37 @@ export function createFlywheelHudLayer(options = {}) {
       ctx.stroke();
     }
 
-    // 4. Control hint footer.
+    // 4. Control hint & low-energy warning footer.
     const hintText = flywheel.controlHint ?? FLYWHEEL_CONFIG.controlHint;
+    const footerY = y + height - 10;
     if (typeof ctx.fillText === 'function') {
       ctx.textAlign = 'left';
-      ctx.font = '600 9.5px "Segoe UI", system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.font = `600 9.5px ${fontFamily}`;
       ctx.fillStyle = isCharging
         ? '#9aeef9'
         : isFull
           ? palette.energy.arcBright
           : palette.ui.muted;
-      ctx.fillText(hintText, barX, y + height - 10);
+      ctx.fillText(hintText, barX, footerY);
+
+      if (isLowEnergy && !isFull) {
+        const warnRightX = x + width - padX;
+        ctx.textAlign = 'right';
+        ctx.font = `700 9px ${fontFamily}`;
+        ctx.fillStyle = palette.ui.warningText;
+        ctx.fillText('LOW ENERGY', warnRightX, footerY);
+
+        const iconX = warnRightX - 64;
+        ctx.fillStyle = palette.ui.warning;
+        ctx.beginPath();
+        ctx.moveTo(iconX, footerY - 3.2);
+        ctx.lineTo(iconX + 3.2, footerY);
+        ctx.lineTo(iconX, footerY + 3.2);
+        ctx.lineTo(iconX - 3.2, footerY);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
   };
 }

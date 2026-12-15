@@ -272,3 +272,74 @@ test('Consuming energy stops active charging cleanly and allows recharging back 
 
   game.destroy();
 });
+
+test('Flywheel HUD displays LOW ENERGY warning from authoritative EnergyManager state and recovers cleanly', () => {
+  const { canvas, texts } = createMockCanvas();
+  const { game, input, energyManager } = createEnergyHarness({ initialEnergy: 50 });
+
+  const renderer = createCanvasRenderer(canvas, {
+    config: GAME_CONFIG,
+    includeDefaultBackdrop: false
+  });
+  renderer.registerLayer('ui', createFlywheelHudLayer(), { id: 'ui-flywheel-hud', order: 10 });
+
+  // Above threshold (50%): warning hidden, percentage rendered.
+  texts.length = 0;
+  renderer.render(game.getState(), 0);
+  assert.equal(game.getState().systems.energy.lowEnergy, false);
+  assert.ok(texts.some((t) => t.text === '50%'));
+  assert.equal(texts.some((t) => t.text === 'LOW ENERGY'), false);
+
+  // Consume down to 15% (<= 20 threshold): warning renders immediately on first frame.
+  energyManager.consume(35, { system: 'actuator' });
+  assert.equal(game.getState().systems.energy.lowEnergy, true);
+
+  texts.length = 0;
+  renderer.render(game.getState(), 0);
+  assert.ok(texts.some((t) => t.text === '15%'));
+  assert.ok(texts.some((t) => t.text === 'LOW ENERGY'));
+  assert.ok(texts.some((t) => t.text === 'FLYWHEEL COIL'));
+
+  // Holding Space while still <= 20% preserves both CHARGING and LOW ENERGY indicators without conflict.
+  input.handleKeyDown('Space', false);
+  game.step(0.25); // 15 -> 20 (still <= 20 threshold)
+  assert.equal(game.getState().systems.energy.lowEnergy, true);
+  texts.length = 0;
+  renderer.render(game.getState(), 0);
+  assert.ok(texts.some((t) => t.text === '20%'));
+  assert.ok(texts.some((t) => t.text === 'CHARGING'));
+  assert.ok(texts.some((t) => t.text === 'LOW ENERGY'));
+
+  // Charging past threshold (20 -> 30): LOW ENERGY disappears while CHARGING & percentage continue.
+  game.step(0.5); // 20 -> 30
+  assert.equal(game.getState().systems.energy.lowEnergy, false);
+  texts.length = 0;
+  renderer.render(game.getState(), 0);
+  assert.ok(texts.some((t) => t.text === '30%'));
+  assert.ok(texts.some((t) => t.text === 'CHARGING'));
+  assert.equal(texts.some((t) => t.text === 'LOW ENERGY'), false);
+
+  // Charging to 100%: FULL indicator remains functional.
+  game.step(3.5);
+  texts.length = 0;
+  renderer.render(game.getState(), 0);
+  assert.ok(texts.some((t) => t.text === '100%'));
+  assert.ok(texts.some((t) => t.text === 'FULL'));
+  assert.equal(texts.some((t) => t.text === 'LOW ENERGY'), false);
+
+  // Missing systems.energy state renders Flywheel HUD safely without LOW ENERGY.
+  texts.length = 0;
+  renderer.render(
+    {
+      time: { elapsedSeconds: 0 },
+      systems: {
+        flywheel: { energy: 5, maxEnergy: 100, progress: 0.05, percentage: 5, charging: false, fullyCharged: false }
+      }
+    },
+    0
+  );
+  assert.ok(texts.some((t) => t.text === '5%'));
+  assert.equal(texts.some((t) => t.text === 'LOW ENERGY'), false);
+
+  game.destroy();
+});
