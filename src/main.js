@@ -489,9 +489,9 @@ export function bootstrapGame({
       })
     : null;
 
-  if (includeWorldLayers) {
-    registerIndustrialWorldLayers(pipeline, worldLayerOptions);
-  }
+  const worldLayers = includeWorldLayers
+    ? registerIndustrialWorldLayers(pipeline, worldLayerOptions)
+    : null;
 
   if (siphonSystem && !pipeline.hasLayer('world-siphons')) {
     pipeline.register('water', createSiphonLayer(siphonLayerOptions), {
@@ -507,8 +507,10 @@ export function bootstrapGame({
     });
   }
 
-  if (gateSystem && !pipeline.hasLayer('world-gates')) {
-    pipeline.register('machinery', createGateLayer(gateLayerOptions), {
+  const gateLayer =
+    gateSystem && !pipeline.hasLayer('world-gates') ? createGateLayer(gateLayerOptions) : null;
+  if (gateLayer) {
+    pipeline.register('machinery', gateLayer, {
       id: 'world-gates',
       order: 10
     });
@@ -571,8 +573,12 @@ export function bootstrapGame({
     });
   }
 
-  if (interaction && !pipeline.hasLayer('ui-interaction-prompt')) {
-    pipeline.register('ui', createInteractionPromptLayer(interactionLayerOptions), {
+  const interactionPromptLayer =
+    interaction && !pipeline.hasLayer('ui-interaction-prompt')
+      ? createInteractionPromptLayer(interactionLayerOptions)
+      : null;
+  if (interactionPromptLayer) {
+    pipeline.register('ui', interactionPromptLayer, {
       id: 'ui-interaction-prompt',
       order: 20
     });
@@ -701,6 +707,12 @@ export function bootstrapGame({
   if (torqueEffectsLayer) {
     controllerResetList.push({ reset: () => torqueEffectsLayer.reset() });
   }
+  if (gateLayer) {
+    controllerResetList.push({ reset: () => gateLayer.reset() });
+  }
+  if (interactionPromptLayer) {
+    controllerResetList.push({ reset: () => interactionPromptLayer.reset() });
+  }
   if (torqueAudioController) {
     controllerResetList.push(torqueAudioController);
   }
@@ -761,6 +773,17 @@ export function bootstrapGame({
   game.init();
   game.start();
 
+  const setWorldLayout = (nextLayout) => {
+    if (!worldLayers) {
+      return null;
+    }
+    const applied = worldLayers.setLayout(nextLayout, { renderer });
+    gateLayer?.reset?.();
+    interactionPromptLayer?.reset?.();
+    torqueEffectsLayer?.reset?.();
+    return applied;
+  };
+
   return Object.freeze({
     game,
     state,
@@ -769,6 +792,8 @@ export function bootstrapGame({
     camera,
     pipeline,
     renderer,
+    worldLayers,
+    setWorldLayout,
     player,
     interaction,
     flywheel,

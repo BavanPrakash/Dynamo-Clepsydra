@@ -145,5 +145,12 @@ export function createGateLayer(options = {}) {
 
       ctx.restore();
     }
+  }
+
+  drawGates.reset = () => {
+    openProgressById.clear();
+    lastElapsed = null;
   };
+
+  return drawGates;
 }

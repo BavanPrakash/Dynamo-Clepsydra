@@ -1,3 +1,5 @@
+import { DEFAULT_WORLD_LAYOUT, normalizeWorldLayout } from '../worldLayout.js';
+
 /**
  * Deterministic PRNG (Mulberry32) so stone textures and architectural wear
  * remain consistent across frames and platforms without per-frame randomness.
@@ -12,18 +14,43 @@ function createSeededRandom(seed) {
   };
 }
 
-function drawCachedOrDirect(targetCtx, surfaces, cacheKey, width, height, paintFn) {
+function createLayoutAccessor(options = {}) {
+  if (typeof options.getLayout === 'function') {
+    return options.getLayout;
+  }
+  const staticLayout = options.layout ? normalizeWorldLayout(options.layout) : DEFAULT_WORLD_LAYOUT;
+  return () => ({ layout: staticLayout, version: 0 });
+}
+
+function drawCachedOrDirect(
+  targetCtx,
+  surfaces,
+  cacheKey,
+  originX,
+  originY,
+  width,
+  height,
+  layoutVersion,
+  paintFn
+) {
   const cached = surfaces?.getOrCreate?.(cacheKey, width, height);
   const cachedCtx = cached?.getContext?.('2d');
   if (cached && cachedCtx) {
-    if (!cached.__painted) {
-      paintFn(cachedCtx, width, height);
+    if (!cached.__painted || cached.__layoutVersion !== layoutVersion) {
+      cachedCtx.clearRect?.(0, 0, width, height);
+      cachedCtx.save?.();
+      if (originX !== 0 || originY !== 0) {
+        cachedCtx.translate?.(-originX, -originY);
+      }
+      paintFn(cachedCtx);
+      cachedCtx.restore?.();
       cached.__painted = true;
+      cached.__layoutVersion = layoutVersion;
     }
-    targetCtx.drawImage(cached, 0, 0, width, height);
+    targetCtx.drawImage(cached, originX, originY, width, height);
     return;
   }
-  paintFn(targetCtx, width, height);
+  paintFn(targetCtx);
 }
 
 /**
@@ -31,6 +58,7 @@ function drawCachedOrDirect(targetCtx, surfaces, cacheKey, width, height, paintF
  */
 export function createBackgroundLayer(options = {}) {
   const cacheKey = options.cacheKey ?? 'world:background';
+  const getLayout = createLayoutAccessor(options);
 
   function paint(ctx, width, height, palette) {
     const bgGrad = ctx.createRadialGradient(
@@ -69,7 +97,8 @@ export function createBackgroundLayer(options = {}) {
   return function drawBackground({ ctx, config, palette, surfaces }) {
     const width = config.canvasWidth;
     const height = config.canvasHeight;
-    drawCachedOrDirect(ctx, surfaces, cacheKey, width, height, (target) =>
+    const { version } = getLayout();
+    drawCachedOrDirect(ctx, surfaces, cacheKey, 0, 0, width, height, version, (target) =>
       paint(target, width, height, palette)
     );
   };
@@ -80,14 +109,16 @@ export function createBackgroundLayer(options = {}) {
  */
 export function createFloorLayer(options = {}) {
   const cacheKey = options.cacheKey ?? 'world:floor';
-  const tileSize = options.tileSize ?? 40;
-  const seed = options.seed ?? 1337;
+  const getLayout = createLayoutAccessor(options);
 
-  function paint(ctx, width, height, palette) {
-    const marginX = 56;
-    const marginY = 44;
-    const floorW = width - marginX * 2;
-    const floorH = height - marginY * 2;
+  function paint(ctx, layout, palette) {
+    const walk = layout.walkableBounds;
+    const marginX = walk.minX;
+    const marginY = walk.minY;
+    const floorW = walk.maxX - walk.minX;
+    const floorH = walk.maxY - walk.minY;
+    const tileSize = options.tileSize ?? layout.floor.tileSize;
+    const seed = options.seed ?? layout.floor.seed;
     const rand = createSeededRandom(seed);
 
     // Recessed chamber floor base.
@@ -134,58 +165,67 @@ export function createFloorLayer(options = {}) {
       }
     }
 
-    // Recessed drainage channels running cross-axis through the chamber.
-    const cx = width * 0.5;
-    const cy = height * 0.5;
-    ctx.fillStyle = '#0c1016';
-    ctx.fillRect(cx - 18, marginY, 36, floorH);
-    ctx.fillRect(marginX, cy - 16, floorW, 32);
-
-    ctx.strokeStyle = palette.metal.iron;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(cx - 18, marginY, 36, floorH);
-    ctx.strokeRect(marginX, cy - 16, floorW, 32);
-
-    // Ancient inlaid brass & copper mechanical floor rings at center.
-    const ringRadii = [148, 118, 84, 52];
-    for (let i = 0; i < ringRadii.length; i += 1) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, ringRadii[i], 0, Math.PI * 2);
-      ctx.strokeStyle = i % 2 === 0 ? palette.metal.brassDim : palette.metal.copper;
-      ctx.lineWidth = i === 0 ? 4 : 2;
-      ctx.stroke();
+    // Recessed drainage channels configured per chamber layout.
+    const channels = layout.floor.drainageChannels;
+    for (let i = 0; i < channels.length; i += 1) {
+      const ch = channels[i];
+      ctx.fillStyle = '#0c1016';
+      ctx.fillRect(ch.x, ch.y, ch.width, ch.height);
+      ctx.strokeStyle = palette.metal.iron;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(ch.x, ch.y, ch.width, ch.height);
     }
 
-    // Engraved radial degree ticks on the outer brass floor mandala.
-    ctx.strokeStyle = 'rgba(180, 134, 71, 0.35)';
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < 24; i += 1) {
-      const angle = (i / 24) * Math.PI * 2;
-      const rInner = i % 3 === 0 ? 118 : 134;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(angle) * rInner, cy + Math.sin(angle) * rInner);
-      ctx.lineTo(cx + Math.cos(angle) * 146, cy + Math.sin(angle) * 146);
-      ctx.stroke();
-    }
+    // Ancient inlaid brass & copper mechanical floor rings and turbine pit socket.
+    const pit = layout.floor.turbinePit;
+    if (pit) {
+      const cx = pit.x;
+      const cy = pit.y;
+      const ringRadii = pit.ringRadii;
+      for (let i = 0; i < ringRadii.length; i += 1) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringRadii[i], 0, Math.PI * 2);
+        ctx.strokeStyle = i % 2 === 0 ? palette.metal.brassDim : palette.metal.copper;
+        ctx.lineWidth = i === 0 ? 4 : 2;
+        ctx.stroke();
+      }
 
-    // Central sunken turbine pit socket.
-    const pitGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, 52);
-    pitGrad.addColorStop(0, '#05080c');
-    pitGrad.addColorStop(0.75, '#0b141d');
-    pitGrad.addColorStop(1, '#18222e');
-    ctx.fillStyle = pitGrad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 51, 0, Math.PI * 2);
-    ctx.fill();
+      if (ringRadii.length >= 2) {
+        const outerR = ringRadii[0];
+        const innerMajorR = ringRadii[1];
+        const innerMinorR = Math.round((outerR + innerMajorR) * 0.5);
+        ctx.strokeStyle = 'rgba(180, 134, 71, 0.35)';
+        ctx.lineWidth = 1.5;
+        for (let i = 0; i < 24; i += 1) {
+          const angle = (i / 24) * Math.PI * 2;
+          const rInner = i % 3 === 0 ? innerMajorR : innerMinorR;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(angle) * rInner, cy + Math.sin(angle) * rInner);
+          ctx.lineTo(cx + Math.cos(angle) * (outerR - 2), cy + Math.sin(angle) * (outerR - 2));
+          ctx.stroke();
+        }
+      }
+
+      const pitGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, pit.radius + 1);
+      pitGrad.addColorStop(0, '#05080c');
+      pitGrad.addColorStop(0.75, '#0b141d');
+      pitGrad.addColorStop(1, '#18222e');
+      ctx.fillStyle = pitGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, pit.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     ctx.restore();
   }
 
-  return function drawFloor({ ctx, config, palette, surfaces }) {
-    const width = config.canvasWidth;
-    const height = config.canvasHeight;
-    drawCachedOrDirect(ctx, surfaces, cacheKey, width, height, (target) =>
-      paint(target, width, height, palette)
+  return function drawFloor({ ctx, palette, surfaces }) {
+    const { layout, version } = getLayout();
+    const wb = layout.worldBounds;
+    const width = wb.maxX - wb.minX;
+    const height = wb.maxY - wb.minY;
+    drawCachedOrDirect(ctx, surfaces, cacheKey, wb.minX, wb.minY, width, height, version, (target) =>
+      paint(target, layout, palette)
     );
   };
 }
@@ -253,12 +293,14 @@ function drawStonePillar(ctx, cx, cy, size, palette) {
  */
 export function createStructuresLayer(options = {}) {
   const cacheKey = options.cacheKey ?? 'world:structures';
+  const getLayout = createLayoutAccessor(options);
 
-  function paint(ctx, width, height, palette) {
-    const wallTop = 44;
-    const wallLeft = 56;
-    const wallRight = width - 56;
-    const wallBottom = height - 44;
+  function paint(ctx, layout, palette) {
+    const walk = layout.walkableBounds;
+    const wallTop = walk.minY;
+    const wallLeft = walk.minX;
+    const wallRight = walk.maxX;
+    const wallBottom = walk.maxY;
 
     // Thick outer stone chamber walls.
     ctx.fillStyle = '#1b222c';
@@ -288,27 +330,28 @@ export function createStructuresLayer(options = {}) {
       ctx.stroke();
     }
 
-    // Elevated aged-metal platforms on west and east flanks.
-    drawMetalPlatform(ctx, 108, 178, 128, 184, palette);
-    drawMetalPlatform(ctx, width - 236, 178, 128, 184, palette);
+    // Elevated aged-metal platforms configured per chamber.
+    const platforms = layout.structures.platforms;
+    for (let i = 0; i < platforms.length; i += 1) {
+      const plat = platforms[i];
+      drawMetalPlatform(ctx, plat.x, plat.y, plat.width, plat.height, palette);
+    }
 
-    // Structural iron-banded stone pillars in the four chamber corners.
-    const pillarCoords = [
-      [132, 102],
-      [width - 132, 102],
-      [132, height - 102],
-      [width - 132, height - 102]
-    ];
-    for (const [px, py] of pillarCoords) {
-      drawStonePillar(ctx, px, py, 36, palette);
+    // Structural iron-banded stone pillars configured per chamber.
+    const pillars = layout.structures.pillars;
+    for (let i = 0; i < pillars.length; i += 1) {
+      const pillar = pillars[i];
+      drawStonePillar(ctx, pillar.x, pillar.y, pillar.size, palette);
     }
   }
 
-  return function drawStructures({ ctx, config, palette, surfaces }) {
-    const width = config.canvasWidth;
-    const height = config.canvasHeight;
-    drawCachedOrDirect(ctx, surfaces, cacheKey, width, height, (target) =>
-      paint(target, width, height, palette)
+  return function drawStructures({ ctx, palette, surfaces }) {
+    const { layout, version } = getLayout();
+    const wb = layout.worldBounds;
+    const width = wb.maxX - wb.minX;
+    const height = wb.maxY - wb.minY;
+    drawCachedOrDirect(ctx, surfaces, cacheKey, wb.minX, wb.minY, width, height, version, (target) =>
+      paint(target, layout, palette)
     );
   };
 }

@@ -12,13 +12,16 @@ import {
   normalizeCanvasPoint
 } from '../src/core/index.js';
 import {
+  DEFAULT_WORLD_LAYOUT,
   PALETTE,
   PASS_SPACE,
   RENDER_PASSES,
   createCanvasRenderer,
   createRenderPipeline,
+  normalizeWorldLayout,
   registerIndustrialWorldLayers
 } from '../src/ui/index.js';
+import { bootstrapGame } from '../src/main.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = resolve(__dirname, '..');
@@ -361,4 +364,236 @@ test('CanvasRenderer preserves legacy (canvas, config, renderLayers) signature',
     alpha: 0.25,
     configId: 'dynamo-clepsydra'
   });
+});
+
+test('DEFAULT_WORLD_LAYOUT and normalizeWorldLayout match 960x540 demo geometry and validate malformed inputs', () => {
+  assert.equal(Object.isFrozen(DEFAULT_WORLD_LAYOUT), true);
+  assert.equal(normalizeWorldLayout(), DEFAULT_WORLD_LAYOUT);
+  assert.equal(normalizeWorldLayout(null), DEFAULT_WORLD_LAYOUT);
+
+  assert.deepEqual(DEFAULT_WORLD_LAYOUT.worldBounds, { minX: 0, minY: 0, maxX: 960, maxY: 540 });
+  assert.deepEqual(DEFAULT_WORLD_LAYOUT.walkableBounds, { minX: 56, minY: 44, maxX: 904, maxY: 496 });
+  assert.equal(DEFAULT_WORLD_LAYOUT.structures.platforms.length, 2);
+  assert.deepEqual(DEFAULT_WORLD_LAYOUT.structures.platforms[0], { x: 108, y: 178, width: 128, height: 184 });
+  assert.deepEqual(DEFAULT_WORLD_LAYOUT.structures.platforms[1], { x: 724, y: 178, width: 128, height: 184 });
+  assert.equal(DEFAULT_WORLD_LAYOUT.structures.pillars.length, 4);
+  assert.deepEqual(DEFAULT_WORLD_LAYOUT.floor.turbinePit, {
+    x: 480,
+    y: 270,
+    radius: 51,
+    ringRadii: [148, 118, 84, 52]
+  });
+  assert.equal(DEFAULT_WORLD_LAYOUT.lighting.platformShadows.length, 2);
+  assert.equal(DEFAULT_WORLD_LAYOUT.lighting.sconces.length, 4);
+  assert.equal(DEFAULT_WORLD_LAYOUT.lighting.coilLights.length, 4);
+
+  // Derived lighting/shadow coordinates track custom structures & machinery unless overridden
+  const custom = normalizeWorldLayout({
+    id: 'vault-custom',
+    structures: {
+      platforms: [{ x: 200, y: 120, width: 90, height: 110 }],
+      pillars: [{ x: 310, y: 90, size: 40 }]
+    },
+    machinery: {
+      stator: null,
+      coils: [{ x: 520, y: 260 }]
+    },
+    floor: { turbinePit: null },
+    foreground: { cornerTrusses: false }
+  });
+  assert.deepEqual(custom.lighting.platformShadows, [{ x: 208, y: 128, width: 90, height: 110 }]);
+  assert.deepEqual(custom.lighting.pillarShadows, [{ x: 298, y: 80, width: 42, height: 42 }]);
+  assert.deepEqual(custom.lighting.sconces, [{ x: 310, y: 90, size: 130 }]);
+  assert.deepEqual(custom.lighting.coilLights, [{ x: 520, y: 260, size: 125 }]);
+  assert.equal(custom.lighting.turbineBloom, null);
+  assert.equal(custom.machinery.stator, null);
+  assert.equal(custom.foreground.cornerTrusses, false);
+
+  // Reject malformed layouts and unknown properties
+  assert.throws(() => normalizeWorldLayout('bad'), TypeError);
+  assert.throws(() => normalizeWorldLayout({ unknownTop: true }), RangeError);
+  assert.throws(() => normalizeWorldLayout({ floor: { badKey: 1 } }), RangeError);
+  assert.throws(
+    () => normalizeWorldLayout({ worldBounds: { minX: 100, minY: 0, maxX: 100, maxY: 500 } }),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      normalizeWorldLayout({
+        worldBounds: { minX: 0, minY: 0, maxX: 960, maxY: 540 },
+        walkableBounds: { minX: -10, minY: 44, maxX: 904, maxY: 496 }
+      }),
+    RangeError
+  );
+  assert.throws(
+    () => normalizeWorldLayout({ machinery: { gears: [{ x: 100, y: 100, variant: 'gold' }] } }),
+    RangeError
+  );
+  assert.throws(
+    () => normalizeWorldLayout({ lighting: { ambientOpacity: 1.5 } }),
+    RangeError
+  );
+});
+
+test('setLayout invalidates cached surfaces across same-size, resized, and repeated chamber hot-swaps without leaks', () => {
+  const { canvas } = createMockCanvas();
+  const createdSurfaces = [];
+
+  const renderer = createCanvasRenderer(canvas, {
+    config: GAME_CONFIG,
+    includeDefaultBackdrop: false,
+    createSurface(width, height) {
+      const mock = createMockCanvas(width, height);
+      const entry = { width, height, canvas: mock.canvas, calls: mock.calls };
+      createdSurfaces.push(entry);
+      return mock.canvas;
+    }
+  });
+
+  const handle = registerIndustrialWorldLayers(renderer);
+  const snapshot = Object.freeze({
+    mode: 'running',
+    time: Object.freeze({ elapsedSeconds: 0.5, tickCount: 30, lastDeltaSeconds: 1 / 60 }),
+    systems: Object.freeze({})
+  });
+
+  // Render initial 960x540 layout
+  renderer.render(snapshot, 0);
+  const firstFrameSurfaceCount = createdSurfaces.length;
+  assert.ok(firstFrameSurfaceCount >= 7);
+
+  // Same-size (960x540) second layout with moved single platform must repaint stale geometry
+  const sameSizeB = normalizeWorldLayout({
+    id: 'same-size-b',
+    structures: {
+      platforms: [{ x: 412, y: 215, width: 64, height: 64 }],
+      pillars: []
+    },
+    machinery: { pipes: [], manifolds: [], stator: null, conduits: [], gears: [], coils: [] },
+    floor: { drainageChannels: [], turbinePit: null }
+  });
+  handle.setLayout(sameSizeB);
+  assert.equal(handle.getLayoutVersion(), 1);
+  renderer.render(snapshot, 0);
+
+  const bStructSurf = createdSurfaces
+    .slice(firstFrameSurfaceCount)
+    .find((entry) => entry.calls.some((c) => c.op === 'fillRect' && c.args[0] === 412 && c.args[1] === 215));
+  assert.ok(bStructSurf, 'expected invalidated structures surface to repaint new 412,215 platform');
+
+  // Larger 1440x900 layout with non-zero world origin must resize offscreen surfaces & translate origin
+  const largeC = normalizeWorldLayout({
+    id: 'large-c',
+    worldBounds: { minX: 40, minY: 20, maxX: 1480, maxY: 920 },
+    walkableBounds: { minX: 96, minY: 64, maxX: 1424, maxY: 876 },
+    structures: {
+      platforms: [{ x: 1120, y: 610, width: 120, height: 140 }],
+      pillars: [{ x: 1320, y: 780, size: 36 }]
+    }
+  });
+  handle.setLayout(largeC);
+  renderer.render(snapshot, 0);
+
+  const largeSurfaces = createdSurfaces.filter((s) => s.width === 1440 && s.height === 900);
+  assert.ok(largeSurfaces.length >= 4, 'expected world layers to size offscreen caches to 1440x900');
+
+  // Repeated hot-swaps should not grow active surfaceCache unboundedly or emit errors
+  for (let i = 0; i < 12; i += 1) {
+    handle.setLayout(
+      i % 2 === 0
+        ? sameSizeB
+        : {
+            id: `cycle-${i}`,
+            structures: { platforms: [{ x: 200 + i * 10, y: 180, width: 80, height: 80 }], pillars: [] }
+          }
+    );
+    renderer.render(snapshot, 0);
+  }
+  assert.equal(handle.getLayoutVersion(), 14);
+  // Reusable radial glow & fog stamps remain cached cleanly without extra reallocations
+  const stampAllocations = createdSurfaces.filter(
+    (s) => (s.width === 160 && s.height === 160) || (s.width === 128 && s.height === 128) || (s.width === 256 && s.height === 256)
+  );
+  assert.equal(stampAllocations.length, 4);
+});
+
+test('bootstrapGame.setWorldLayout updates world layout cleanly without breaking lifecycle', () => {
+  const noop = () => {};
+  const fakeCtx = new Proxy(
+    {
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      measureText: () => ({ width: 0 }),
+      createRadialGradient: () => ({ addColorStop: noop }),
+      createLinearGradient: () => ({ addColorStop: noop })
+    },
+    {
+      get(target, prop) {
+        return prop in target ? target[prop] : noop;
+      }
+    }
+  );
+  const fakeCanvas = {
+    width: 960,
+    height: 540,
+    dataset: {},
+    style: {},
+    addEventListener: noop,
+    removeEventListener: noop,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 540 }),
+    getContext: (type) => (type === '2d' ? fakeCtx : null)
+  };
+  const fakeDoc = {
+    getElementById: (id) => (id === GAME_CONFIG.canvasId ? fakeCanvas : null)
+  };
+  const fakeWin = {
+    devicePixelRatio: 1,
+    addEventListener: noop,
+    removeEventListener: noop,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: noop
+  };
+
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = noop;
+
+  try {
+    const instance = bootstrapGame({ doc: fakeDoc, win: fakeWin });
+    assert.equal(instance.worldLayers.getLayout().id, 'default-chamber');
+    const updated = instance.setWorldLayout({
+      id: 'chamber-2',
+      worldBounds: { minX: 0, minY: 0, maxX: 1120, maxY: 640 },
+      walkableBounds: { minX: 56, minY: 44, maxX: 1064, maxY: 596 }
+    });
+    assert.equal(updated.id, 'chamber-2');
+    assert.deepEqual(instance.worldLayers.getLayout().worldBounds, {
+      minX: 0,
+      minY: 0,
+      maxX: 1120,
+      maxY: 640
+    });
+    instance.game.render(0);
+    instance.destroy();
+  } finally {
+    if (prevRaf === undefined) {
+      delete globalThis.requestAnimationFrame;
+    } else {
+      globalThis.requestAnimationFrame = prevRaf;
+    }
+    if (prevCancelRaf === undefined) {
+      delete globalThis.cancelAnimationFrame;
+    } else {
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  }
 });

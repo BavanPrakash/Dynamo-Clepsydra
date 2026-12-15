@@ -326,5 +326,13 @@ export function createInteractionPromptLayer(options = {}) {
     }
 
     ctx.globalAlpha = 1;
+  }
+
+  drawInteractionPrompt.reset = () => {
+    promptAlpha = 0;
+    lastElapsed = null;
+    cachedTarget = null;
   };
+
+  return drawInteractionPrompt;
 }

@@ -10,6 +10,7 @@ export const UI_LAYER = Object.freeze({
 export { PALETTE } from './palette.js';
 export { PASS_SPACE, RENDER_PASSES, createRenderPipeline } from './pipeline.js';
 export { createCanvasRenderer } from './renderer.js';
+export { DEFAULT_WORLD_LAYOUT, normalizeWorldLayout } from './worldLayout.js';
 export {
   createBackgroundLayer,
   createFloorLayer,
