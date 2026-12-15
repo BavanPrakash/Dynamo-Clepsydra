@@ -9,3 +9,4 @@ export const ENTITIES_LAYER = Object.freeze({
 
 export { createPlayer } from './player.js';
 export { createInteractable } from './interactable.js';
+export { createWaterVessel } from './waterVessel.js';

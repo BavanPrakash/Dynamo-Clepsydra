@@ -15,7 +15,8 @@ import {
   createEnergyManager,
   createFlywheelSystem,
   createInteractionSystem,
-  createMovementSystem
+  createMovementSystem,
+  createWaterVesselSystem
 } from './systems/index.js';
 import {
   UI_LAYER,
@@ -25,6 +26,7 @@ import {
   createInteractionPromptLayer,
   createPlayerLayer,
   createRenderPipeline,
+  createWaterVesselLayer,
   registerIndustrialWorldLayers
 } from './ui/index.js';
 
@@ -81,6 +83,42 @@ const DEFAULT_CHAMBER_INTERACTABLES = Object.freeze([
   })
 ]);
 
+const DEFAULT_DEMO_VESSELS = Object.freeze([
+  Object.freeze({
+    id: 'demo-vessel-west',
+    name: 'West Basin Vessel',
+    x: 290,
+    y: 140,
+    width: 56,
+    height: 76,
+    currentLevel: 35,
+    targetLevel: 65,
+    enabled: true
+  }),
+  Object.freeze({
+    id: 'demo-vessel-east',
+    name: 'East Basin Vessel',
+    x: 670,
+    y: 140,
+    width: 56,
+    height: 76,
+    currentLevel: 65,
+    targetLevel: 65,
+    enabled: true
+  }),
+  Object.freeze({
+    id: 'demo-vessel-aux',
+    name: 'South Auxiliary Vessel',
+    x: 670,
+    y: 400,
+    width: 52,
+    height: 68,
+    currentLevel: 20,
+    targetLevel: 50,
+    enabled: false
+  })
+]);
+
 /**
  * Verifies the presence of the target HTML5 Canvas element when running
  * in a browser context.
@@ -116,17 +154,20 @@ export function bootstrapGame({
   pipeline: providedPipeline,
   player: providedPlayer,
   interactables = DEFAULT_CHAMBER_INTERACTABLES,
+  vessels = DEFAULT_DEMO_VESSELS,
   includeWorldLayers = true,
   includePlayer = true,
   includeInteraction = true,
   includeFlywheel = true,
   includeEnergyManager = true,
+  includeWaterVessels = true,
   worldLayerOptions = {},
   playerLayerOptions = {},
   interactionLayerOptions = {},
   flywheelOptions = {},
   flywheelHudOptions = {},
-  energyManagerOptions = {}
+  energyManagerOptions = {},
+  waterVesselLayerOptions = {}
 } = {}) {
   if (!doc || !win) {
     return null;
@@ -172,9 +213,22 @@ export function bootstrapGame({
           ...energyManagerOptions
         })
       : null;
+  const waterVessels = includeWaterVessels
+    ? createWaterVesselSystem({
+        vessels,
+        events
+      })
+    : null;
 
   if (includeWorldLayers) {
     registerIndustrialWorldLayers(pipeline, worldLayerOptions);
+  }
+
+  if (waterVessels && !pipeline.hasLayer('world-water-vessels')) {
+    pipeline.register('water', createWaterVesselLayer(waterVesselLayerOptions), {
+      id: 'world-water-vessels',
+      order: 0
+    });
   }
 
   if (interaction && !pipeline.hasLayer('world-interaction-highlight')) {
@@ -234,6 +288,9 @@ export function bootstrapGame({
   if (energyManager && !systems.some((system) => system?.name === 'energy')) {
     engineSystems.push(energyManager);
   }
+  if (waterVessels && !systems.some((system) => system?.name === 'waterVessels')) {
+    engineSystems.push(waterVessels);
+  }
   if (!systems.some((system) => system?.name === 'camera')) {
     engineSystems.push(
       includePlayer
@@ -285,6 +342,7 @@ export function bootstrapGame({
     interaction,
     flywheel,
     energyManager,
+    waterVessels,
     destroy
   });
 }

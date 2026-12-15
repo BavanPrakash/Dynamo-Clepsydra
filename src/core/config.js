@@ -87,6 +87,18 @@ export const ENERGY_CONFIG = Object.freeze({
   feedbackDurationSeconds: 0.35
 });
 
+export const WATER_VESSEL_CONFIG = Object.freeze({
+  minCapacity: 0,
+  maxCapacity: 100,
+  initialLevel: 0,
+  initialTargetLevel: 50,
+  synchronizationTolerance: 3,
+  defaultWidth: 56,
+  defaultHeight: 76,
+  surfaceWaveSpeed: 2.6,
+  surfaceWaveAmplitude: 1.8
+});
+
 export const GAME_CONFIG = Object.freeze({
   id: 'dynamo-clepsydra',
   title: 'Dynamo Clepsydra',
@@ -107,5 +119,6 @@ export const GAME_CONFIG = Object.freeze({
   cameraFollow: CAMERA_FOLLOW_CONFIG,
   interaction: INTERACTION_CONFIG,
   flywheel: FLYWHEEL_CONFIG,
-  energy: ENERGY_CONFIG
+  energy: ENERGY_CONFIG,
+  waterVessel: WATER_VESSEL_CONFIG
 });

@@ -11,6 +11,7 @@ import {
   createInteractionPromptLayer
 } from './interaction.js';
 import { createFlywheelHudLayer } from './flywheel.js';
+import { createWaterVesselLayer } from './waterVessels.js';
 
 export {
   createBackgroundLayer,
@@ -23,7 +24,8 @@ export {
   createPlayerLayer,
   createInteractionHighlightLayer,
   createInteractionPromptLayer,
-  createFlywheelHudLayer
+  createFlywheelHudLayer,
+  createWaterVesselLayer
 };
 
 /**

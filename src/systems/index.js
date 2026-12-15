@@ -13,3 +13,4 @@ export { createCameraFollowSystem } from './cameraFollow.js';
 export { createInteractionSystem } from './interaction.js';
 export { createFlywheelSystem } from './flywheel.js';
 export { createEnergyManager } from './energyManager.js';
+export { createWaterVesselSystem } from './waterVessel.js';

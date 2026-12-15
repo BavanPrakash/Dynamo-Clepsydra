@@ -22,5 +22,6 @@ export {
   createInteractionHighlightLayer,
   createInteractionPromptLayer,
   createFlywheelHudLayer,
+  createWaterVesselLayer,
   registerIndustrialWorldLayers
 } from './layers/index.js';
