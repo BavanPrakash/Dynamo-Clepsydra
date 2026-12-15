@@ -7,6 +7,7 @@ function assertFiniteNumber(value, label) {
 }
 
 const DEFAULT_MAX_SAMPLES = 4096;
+const TIME_EPSILON = 1e-9;
 
 /**
  * Modular Shadow entity maintaining world coordinates, replay state,
@@ -142,15 +143,17 @@ export function createShadow({
 
   function getPositionAtTime(targetTime) {
     assertFiniteNumber(targetTime, 'Lookup targetTime');
-    if (history.length === 0 || targetTime < history[0].t) {
+    if (history.length === 0 || targetTime + TIME_EPSILON < history[0].t) {
       return null;
     }
 
+    const effectiveTime = Math.max(history[0].t, targetTime);
+
     const lastIndex = history.length - 1;
-    if (targetTime >= history[lastIndex].t) {
+    if (effectiveTime >= history[lastIndex].t) {
       const last = history[lastIndex];
       return Object.freeze({
-        t: targetTime,
+        t: effectiveTime,
         x: last.x,
         y: last.y,
         facingX: last.facingX,
@@ -159,12 +162,12 @@ export function createShadow({
       });
     }
 
-    // Binary search for largest index where history[index].t <= targetTime.
+    // Binary search for largest index where history[index].t <= effectiveTime.
     let low = 0;
     let high = lastIndex;
     while (low < high) {
       const mid = Math.ceil((low + high) / 2);
-      if (history[mid].t <= targetTime) {
+      if (history[mid].t <= effectiveTime) {
         low = mid;
       } else {
         high = mid - 1;
@@ -175,7 +178,7 @@ export function createShadow({
     const s1 = history[low + 1];
     if (!s1) {
       return Object.freeze({
-        t: targetTime,
+        t: effectiveTime,
         x: s0.x,
         y: s0.y,
         facingX: s0.facingX,
@@ -187,7 +190,7 @@ export function createShadow({
     const span = s1.t - s0.t;
     if (span <= 0 || !Number.isFinite(span)) {
       return Object.freeze({
-        t: targetTime,
+        t: effectiveTime,
         x: s0.x,
         y: s0.y,
         facingX: s0.facingX,
@@ -196,7 +199,7 @@ export function createShadow({
       });
     }
 
-    const alpha = Math.max(0, Math.min(1, (targetTime - s0.t) / span));
+    const alpha = Math.max(0, Math.min(1, (effectiveTime - s0.t) / span));
     const ix = s0.x === s1.x ? s0.x : s0.x + (s1.x - s0.x) * alpha;
     const iy = s0.y === s1.y ? s0.y : s0.y + (s1.y - s0.y) * alpha;
     const dx = s1.x - s0.x;
@@ -208,7 +211,7 @@ export function createShadow({
     const interpMoving = segLen > 0 && (s0.moving || s1.moving);
 
     return Object.freeze({
-      t: targetTime,
+      t: effectiveTime,
       x: ix,
       y: iy,
       facingX: interpFacingX,
@@ -222,10 +225,10 @@ export function createShadow({
     if (customDelay < 0) {
       throw new RangeError(`Delay seconds must be non-negative, received ${customDelay}.`);
     }
-    if (simulationTime < customDelay || history.length === 0) {
+    if (simulationTime + TIME_EPSILON < customDelay || history.length === 0) {
       return null;
     }
-    return getPositionAtTime(simulationTime - customDelay);
+    return getPositionAtTime(Math.max(0, simulationTime - customDelay));
   }
 
   function applyDelayedReplay(customDelay = delaySeconds) {

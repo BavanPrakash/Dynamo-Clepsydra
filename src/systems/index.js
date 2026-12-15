@@ -22,3 +22,4 @@ export {
   DEFAULT_CONDITION_EVALUATORS,
   createPuzzleSystem
 } from './puzzle.js';
+export { createShadowSystem } from './shadow.js';

@@ -18,6 +18,7 @@ import {
   createInteractionSystem,
   createMovementSystem,
   createPuzzleSystem,
+  createShadowSystem,
   createSiphonSystem,
   createWaterVesselSystem
 } from './systems/index.js';
@@ -245,6 +246,7 @@ export function createChamberResetHandler({
   flywheel = null,
   energyManager = null,
   interaction = null,
+  shadow = null,
   puzzle = null,
   extraSystems = []
 } = {}) {
@@ -257,6 +259,7 @@ export function createChamberResetHandler({
     flywheel?.reset?.(ctx);
     energyManager?.reset?.({ resetFlywheel: false }, ctx);
     interaction?.reset?.(ctx);
+    shadow?.reset?.(ctx);
     puzzle?.reset?.(ctx);
 
     for (let i = 0; i < extraSystems.length; i += 1) {
@@ -292,6 +295,7 @@ export function bootstrapGame({
   includeWaterVessels = true,
   includeSiphons = true,
   includeGates = true,
+  includeShadow = true,
   includePuzzle = true,
   worldLayerOptions = {},
   playerLayerOptions = {},
@@ -302,6 +306,7 @@ export function bootstrapGame({
   waterVesselLayerOptions = {},
   siphonLayerOptions = {},
   gateLayerOptions = {},
+  shadowOptions = {},
   puzzleOptions = {},
   objectiveHudOptions = {},
   includePauseOverlay = true,
@@ -379,6 +384,16 @@ export function bootstrapGame({
           gates,
           config: GAME_CONFIG.gate,
           events
+        })
+      : null;
+  const shadowSystem =
+    includePlayer && includeShadow
+      ? createShadowSystem({
+          player,
+          worldBounds: GAME_CONFIG.world.bounds,
+          config: GAME_CONFIG.shadow,
+          events,
+          ...shadowOptions
         })
       : null;
   const puzzleSystem = includePuzzle
@@ -531,6 +546,9 @@ export function bootstrapGame({
   if (siphonSystem && !systems.some((system) => system?.name === 'siphons')) {
     engineSystems.push(siphonSystem);
   }
+  if (shadowSystem && !systems.some((system) => system?.name === 'shadow')) {
+    engineSystems.push(shadowSystem);
+  }
   if (puzzleSystem && !systems.some((system) => system?.name === 'puzzle')) {
     engineSystems.push(puzzleSystem);
   }
@@ -558,6 +576,7 @@ export function bootstrapGame({
     flywheel,
     energyManager,
     interaction,
+    shadow: shadowSystem,
     puzzle: puzzleSystem,
     extraSystems: [...controllerResetList, ...extraSystems]
   });
@@ -610,6 +629,7 @@ export function bootstrapGame({
     waterVessels,
     siphons: siphonSystem,
     gates: gateSystem,
+    shadow: shadowSystem,
     puzzle: puzzleSystem,
     restart: game.restart,
     destroy
