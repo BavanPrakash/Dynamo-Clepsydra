@@ -6,3 +6,5 @@ export const UI_LAYER = Object.freeze({
   name: 'ui',
   status: 'foundation'
 });
+
+export { createCanvasRenderer } from './renderer.js';
