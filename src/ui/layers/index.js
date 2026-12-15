@@ -10,6 +10,7 @@ import {
   createInteractionHighlightLayer,
   createInteractionPromptLayer
 } from './interaction.js';
+import { createFlywheelHudLayer } from './flywheel.js';
 
 export {
   createBackgroundLayer,
@@ -21,7 +22,8 @@ export {
   createForegroundLayer,
   createPlayerLayer,
   createInteractionHighlightLayer,
-  createInteractionPromptLayer
+  createInteractionPromptLayer,
+  createFlywheelHudLayer
 };
 
 /**

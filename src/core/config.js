@@ -1,6 +1,6 @@
 /**
  * Core foundational project metadata, loop timing defaults, display bounds,
- * player/collision/camera/interaction defaults, and declarative input bindings.
+ * player/collision/camera/interaction/flywheel defaults, and declarative input bindings.
  */
 export const INPUT_BINDINGS = Object.freeze({
   moveUp: Object.freeze(['KeyW', 'ArrowUp']),
@@ -66,6 +66,18 @@ export const INTERACTION_CONFIG = Object.freeze({
   promptTransitionSpeed: 10
 });
 
+export const FLYWHEEL_CONFIG = Object.freeze({
+  minEnergy: 0,
+  maxEnergy: 100,
+  initialEnergy: 0,
+  fullChargeDurationSeconds: 5,
+  chargeRatePerSecond: 20,
+  action: 'chargeFlywheel',
+  controlHint: 'HOLD SPACE TO CHARGE',
+  uiBarSmoothSpeed: 12,
+  pulseFrequency: 5
+});
+
 export const GAME_CONFIG = Object.freeze({
   id: 'dynamo-clepsydra',
   title: 'Dynamo Clepsydra',
@@ -84,5 +96,6 @@ export const GAME_CONFIG = Object.freeze({
   world: WORLD_CONFIG,
   collision: COLLISION_CONFIG,
   cameraFollow: CAMERA_FOLLOW_CONFIG,
-  interaction: INTERACTION_CONFIG
+  interaction: INTERACTION_CONFIG,
+  flywheel: FLYWHEEL_CONFIG
 });

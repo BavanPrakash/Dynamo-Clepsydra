@@ -21,5 +21,6 @@ export {
   createPlayerLayer,
   createInteractionHighlightLayer,
   createInteractionPromptLayer,
+  createFlywheelHudLayer,
   registerIndustrialWorldLayers
 } from './layers/index.js';

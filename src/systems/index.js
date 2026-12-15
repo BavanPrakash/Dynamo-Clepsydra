@@ -1,6 +1,6 @@
 /**
  * Systems module namespace.
- * Exports collision, top-down movement, camera-follow, and interaction systems.
+ * Exports collision, top-down movement, camera-follow, interaction, and flywheel systems.
  */
 export const SYSTEMS_LAYER = Object.freeze({
   name: 'systems',
@@ -11,3 +11,4 @@ export { toAabb, rectsOverlap, clampPositionToBounds, resolveAxisSeparatedMove }
 export { createMovementSystem } from './movement.js';
 export { createCameraFollowSystem } from './cameraFollow.js';
 export { createInteractionSystem } from './interaction.js';
+export { createFlywheelSystem } from './flywheel.js';

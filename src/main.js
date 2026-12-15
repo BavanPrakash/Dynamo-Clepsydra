@@ -12,12 +12,14 @@ import { LEVELS_LAYER } from './levels/index.js';
 import {
   SYSTEMS_LAYER,
   createCameraFollowSystem,
+  createFlywheelSystem,
   createInteractionSystem,
   createMovementSystem
 } from './systems/index.js';
 import {
   UI_LAYER,
   createCanvasRenderer,
+  createFlywheelHudLayer,
   createInteractionHighlightLayer,
   createInteractionPromptLayer,
   createPlayerLayer,
@@ -101,7 +103,8 @@ export function locateGameCanvas(doc = globalThis.document) {
 /**
  * Initializes the core engine, camera, render pipeline, Dark Industrial Fantasy
  * environment layers, player entity/movement, contextual interaction system,
- * input bindings, and Canvas 2D renderer. Returns null when DOM APIs are unavailable.
+ * flywheel-coil system, input bindings, and Canvas 2D renderer.
+ * Returns null when DOM APIs are unavailable.
  */
 export function bootstrapGame({
   doc = globalThis.document,
@@ -115,9 +118,12 @@ export function bootstrapGame({
   includeWorldLayers = true,
   includePlayer = true,
   includeInteraction = true,
+  includeFlywheel = true,
   worldLayerOptions = {},
   playerLayerOptions = {},
-  interactionLayerOptions = {}
+  interactionLayerOptions = {},
+  flywheelOptions = {},
+  flywheelHudOptions = {}
 } = {}) {
   if (!doc || !win) {
     return null;
@@ -147,6 +153,13 @@ export function bootstrapGame({
           config: GAME_CONFIG.interaction
         })
       : null;
+  const flywheel = includeFlywheel
+    ? createFlywheelSystem({
+        config: GAME_CONFIG.flywheel,
+        events,
+        ...flywheelOptions
+      })
+    : null;
 
   if (includeWorldLayers) {
     registerIndustrialWorldLayers(pipeline, worldLayerOptions);
@@ -163,6 +176,13 @@ export function bootstrapGame({
     pipeline.register('entities', createPlayerLayer(playerLayerOptions), {
       id: 'world-player',
       order: 0
+    });
+  }
+
+  if (flywheel && !pipeline.hasLayer('ui-flywheel-hud')) {
+    pipeline.register('ui', createFlywheelHudLayer(flywheelHudOptions), {
+      id: 'ui-flywheel-hud',
+      order: 10
     });
   }
 
@@ -195,6 +215,9 @@ export function bootstrapGame({
   }
   if (interaction && !systems.some((system) => system?.name === 'interaction')) {
     engineSystems.push(interaction);
+  }
+  if (flywheel && !systems.some((system) => system?.name === 'flywheel')) {
+    engineSystems.push(flywheel);
   }
   if (!systems.some((system) => system?.name === 'camera')) {
     engineSystems.push(
@@ -245,6 +268,7 @@ export function bootstrapGame({
     renderer,
     player,
     interaction,
+    flywheel,
     destroy
   });
 }

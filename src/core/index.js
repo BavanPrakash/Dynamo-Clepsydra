@@ -1,4 +1,13 @@
-export { GAME_CONFIG, INPUT_BINDINGS } from './config.js';
+export {
+  GAME_CONFIG,
+  INPUT_BINDINGS,
+  PLAYER_CONFIG,
+  WORLD_CONFIG,
+  COLLISION_CONFIG,
+  CAMERA_FOLLOW_CONFIG,
+  INTERACTION_CONFIG,
+  FLYWHEEL_CONFIG
+} from './config.js';
 export { createEventBus } from './events.js';
 export { GAME_MODES, createGameState } from './state.js';
 export { normalizeCanvasPoint, createInputController, bindBrowserInput } from './input.js';
