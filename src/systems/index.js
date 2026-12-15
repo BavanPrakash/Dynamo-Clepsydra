@@ -14,3 +14,4 @@ export { createInteractionSystem } from './interaction.js';
 export { createFlywheelSystem } from './flywheel.js';
 export { createEnergyManager } from './energyManager.js';
 export { createWaterVesselSystem } from './waterVessel.js';
+export { createSiphonSystem } from './siphon.js';

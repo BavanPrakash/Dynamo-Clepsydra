@@ -99,6 +99,15 @@ export const WATER_VESSEL_CONFIG = Object.freeze({
   surfaceWaveAmplitude: 1.8
 });
 
+export const SIPHON_CONFIG = Object.freeze({
+  defaultFlowCoefficient: 0.4,
+  defaultMaxFlowRate: 25,
+  minFlowThreshold: 0.001,
+  epsilon: 1e-9,
+  particleCount: 5,
+  particleSpeedScale: 0.045
+});
+
 export const GAME_CONFIG = Object.freeze({
   id: 'dynamo-clepsydra',
   title: 'Dynamo Clepsydra',
@@ -120,5 +129,6 @@ export const GAME_CONFIG = Object.freeze({
   interaction: INTERACTION_CONFIG,
   flywheel: FLYWHEEL_CONFIG,
   energy: ENERGY_CONFIG,
-  waterVessel: WATER_VESSEL_CONFIG
+  waterVessel: WATER_VESSEL_CONFIG,
+  siphon: SIPHON_CONFIG
 });

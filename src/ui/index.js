@@ -23,5 +23,6 @@ export {
   createInteractionPromptLayer,
   createFlywheelHudLayer,
   createWaterVesselLayer,
+  createSiphonLayer,
   registerIndustrialWorldLayers
 } from './layers/index.js';

@@ -16,6 +16,7 @@ import {
   createFlywheelSystem,
   createInteractionSystem,
   createMovementSystem,
+  createSiphonSystem,
   createWaterVesselSystem
 } from './systems/index.js';
 import {
@@ -26,6 +27,7 @@ import {
   createInteractionPromptLayer,
   createPlayerLayer,
   createRenderPipeline,
+  createSiphonLayer,
   createWaterVesselLayer,
   registerIndustrialWorldLayers
 } from './ui/index.js';
@@ -119,6 +121,27 @@ const DEFAULT_DEMO_VESSELS = Object.freeze([
   })
 ]);
 
+const DEFAULT_DEMO_SIPHONS = Object.freeze([
+  Object.freeze({
+    id: 'demo-siphon-east-west',
+    name: 'Upper Equalizer Siphon',
+    sourceId: 'demo-vessel-east',
+    destinationId: 'demo-vessel-west',
+    flowRate: 6,
+    flowCoefficient: 0.25,
+    enabled: true
+  }),
+  Object.freeze({
+    id: 'demo-siphon-east-aux',
+    name: 'Auxiliary Bypass Siphon',
+    sourceId: 'demo-vessel-east',
+    destinationId: 'demo-vessel-aux',
+    flowRate: 10,
+    flowCoefficient: 0.4,
+    enabled: false
+  })
+]);
+
 /**
  * Verifies the presence of the target HTML5 Canvas element when running
  * in a browser context.
@@ -155,19 +178,22 @@ export function bootstrapGame({
   player: providedPlayer,
   interactables = DEFAULT_CHAMBER_INTERACTABLES,
   vessels = DEFAULT_DEMO_VESSELS,
+  siphons = DEFAULT_DEMO_SIPHONS,
   includeWorldLayers = true,
   includePlayer = true,
   includeInteraction = true,
   includeFlywheel = true,
   includeEnergyManager = true,
   includeWaterVessels = true,
+  includeSiphons = true,
   worldLayerOptions = {},
   playerLayerOptions = {},
   interactionLayerOptions = {},
   flywheelOptions = {},
   flywheelHudOptions = {},
   energyManagerOptions = {},
-  waterVesselLayerOptions = {}
+  waterVesselLayerOptions = {},
+  siphonLayerOptions = {}
 } = {}) {
   if (!doc || !win) {
     return null;
@@ -219,9 +245,25 @@ export function bootstrapGame({
         events
       })
     : null;
+  const siphonSystem =
+    waterVessels && includeSiphons
+      ? createSiphonSystem({
+          waterVessels,
+          siphons,
+          config: GAME_CONFIG.siphon,
+          events
+        })
+      : null;
 
   if (includeWorldLayers) {
     registerIndustrialWorldLayers(pipeline, worldLayerOptions);
+  }
+
+  if (siphonSystem && !pipeline.hasLayer('world-siphons')) {
+    pipeline.register('water', createSiphonLayer(siphonLayerOptions), {
+      id: 'world-siphons',
+      order: -10
+    });
   }
 
   if (waterVessels && !pipeline.hasLayer('world-water-vessels')) {
@@ -291,6 +333,9 @@ export function bootstrapGame({
   if (waterVessels && !systems.some((system) => system?.name === 'waterVessels')) {
     engineSystems.push(waterVessels);
   }
+  if (siphonSystem && !systems.some((system) => system?.name === 'siphons')) {
+    engineSystems.push(siphonSystem);
+  }
   if (!systems.some((system) => system?.name === 'camera')) {
     engineSystems.push(
       includePlayer
@@ -343,6 +388,7 @@ export function bootstrapGame({
     flywheel,
     energyManager,
     waterVessels,
+    siphons: siphonSystem,
     destroy
   });
 }
