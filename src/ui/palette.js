@@ -44,6 +44,10 @@ export const PALETTE = Object.freeze({
     panelInnerCyan: 'rgba(44, 230, 255, 0.25)',
     warning: '#e07b4f',
     warningText: '#f3b192',
+    failureBorder: '#a84f44',
+    failureAccent: '#c95749',
+    failureText: '#f5c2ba',
+    failureInner: 'rgba(184, 74, 62, 0.28)',
     solvedLabel: '#8fe9f7',
     lockedStroke: '#475364',
     fontFamily: '"Segoe UI", system-ui, sans-serif'

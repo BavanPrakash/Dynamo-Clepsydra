@@ -23,6 +23,15 @@ import {
   getPauseOverlayLayout,
   hitTestPauseOverlayButton
 } from './pauseOverlay.js';
+import {
+  TERMINAL_BUTTON_IDS,
+  createFailureOverlayLayer,
+  createTerminalOverlayController,
+  createVictoryOverlayLayer,
+  getTerminalOverlayLayout,
+  hitTestTerminalOverlayButton,
+  isPuzzleTerminalState
+} from './terminalOverlays.js';
 
 export {
   createBackgroundLayer,
@@ -45,7 +54,14 @@ export {
   createPauseMenuController,
   createPauseOverlayLayer,
   getPauseOverlayLayout,
-  hitTestPauseOverlayButton
+  hitTestPauseOverlayButton,
+  TERMINAL_BUTTON_IDS,
+  createFailureOverlayLayer,
+  createTerminalOverlayController,
+  createVictoryOverlayLayer,
+  getTerminalOverlayLayout,
+  hitTestTerminalOverlayButton,
+  isPuzzleTerminalState
 };
 
 /**

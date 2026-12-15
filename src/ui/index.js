@@ -32,5 +32,12 @@ export {
   createPauseOverlayLayer,
   getPauseOverlayLayout,
   hitTestPauseOverlayButton,
+  TERMINAL_BUTTON_IDS,
+  createFailureOverlayLayer,
+  createTerminalOverlayController,
+  createVictoryOverlayLayer,
+  getTerminalOverlayLayout,
+  hitTestTerminalOverlayButton,
+  isPuzzleTerminalState,
   registerIndustrialWorldLayers
 } from './layers/index.js';

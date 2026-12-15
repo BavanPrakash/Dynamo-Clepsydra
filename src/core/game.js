@@ -24,6 +24,17 @@ function validateSystems(systems) {
   }
 }
 
+function defaultIsTerminalState(snapshot) {
+  if (!snapshot) {
+    return false;
+  }
+  if (snapshot.mode === GAME_MODES.COMPLETE) {
+    return true;
+  }
+  const puzzle = snapshot.systems?.puzzle;
+  return Boolean(puzzle?.hasPuzzle && (puzzle.completed || puzzle.failed));
+}
+
 /**
  * Central game coordinator orchestrating initialization, system updates,
  * input consumption, loop control, and read-only rendering.
@@ -38,7 +49,9 @@ export function createGame({
   scheduler,
   loop,
   onRestart = null,
-  onPausedInput = null
+  onPausedInput = null,
+  onTerminalInput = null,
+  isTerminalState = defaultIsTerminalState
 } = {}) {
   validateSystems(systems);
 
@@ -74,14 +87,33 @@ export function createGame({
     return true;
   }
 
+  function resolveTerminal() {
+    return typeof isTerminalState === 'function' ? Boolean(isTerminalState(state.getSnapshot())) : false;
+  }
+
   function handleLifecycleInput() {
     const mode = state.getMode();
+    const isTerminal = resolveTerminal();
+
     if (input.wasActionPressed?.('restart')) {
-      if (mode === GAME_MODES.RUNNING || mode === GAME_MODES.PAUSED || mode === GAME_MODES.COMPLETE) {
+      if (
+        isTerminal ||
+        mode === GAME_MODES.RUNNING ||
+        mode === GAME_MODES.PAUSED ||
+        mode === GAME_MODES.COMPLETE
+      ) {
         restart();
         return 'restarted';
       }
     }
+
+    if (isTerminal) {
+      if (typeof onTerminalInput === 'function') {
+        return onTerminalInput(context, { restart }) ?? 'terminal-blocked';
+      }
+      return 'terminal-blocked';
+    }
+
     if (input.wasActionPressed?.('pause')) {
       if (mode === GAME_MODES.RUNNING) {
         pause();
@@ -110,6 +142,7 @@ export function createGame({
       lifecycleAction !== 'restarted' &&
       lifecycleAction !== 'ui-resumed' &&
       lifecycleAction !== 'ui-restarted' &&
+      lifecycleAction !== 'terminal-blocked' &&
       state.getMode() === GAME_MODES.RUNNING
     ) {
       state.advanceTime(dt);
@@ -157,7 +190,7 @@ export function createGame({
 
   function pause() {
     assertActive();
-    if (state.getMode() !== GAME_MODES.RUNNING) {
+    if (state.getMode() !== GAME_MODES.RUNNING || resolveTerminal()) {
       return false;
     }
 

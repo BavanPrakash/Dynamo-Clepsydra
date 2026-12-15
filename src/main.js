@@ -25,6 +25,7 @@ import {
   UI_LAYER,
   createCanvasRenderer,
   createFlywheelHudLayer,
+  createFailureOverlayLayer,
   createGateLayer,
   createInteractionHighlightLayer,
   createInteractionPromptLayer,
@@ -34,6 +35,8 @@ import {
   createPlayerLayer,
   createRenderPipeline,
   createSiphonLayer,
+  createTerminalOverlayController,
+  createVictoryOverlayLayer,
   createWaterVesselLayer,
   registerIndustrialWorldLayers
 } from './ui/index.js';
@@ -302,7 +305,10 @@ export function bootstrapGame({
   puzzleOptions = {},
   objectiveHudOptions = {},
   includePauseOverlay = true,
-  pauseOverlayOptions = {}
+  pauseOverlayOptions = {},
+  includeTerminalOverlays = true,
+  victoryOverlayOptions = {},
+  failureOverlayOptions = {}
 } = {}) {
   if (!doc || !win) {
     return null;
@@ -453,6 +459,23 @@ export function bootstrapGame({
     });
   }
 
+  const terminalOverlays =
+    includePuzzle && includeTerminalOverlays
+      ? createTerminalOverlayController({ config: GAME_CONFIG })
+      : null;
+  if (terminalOverlays && !pipeline.hasLayer('ui-victory-overlay')) {
+    pipeline.register('ui', createVictoryOverlayLayer(victoryOverlayOptions), {
+      id: 'ui-victory-overlay',
+      order: 40
+    });
+  }
+  if (terminalOverlays && !pipeline.hasLayer('ui-failure-overlay')) {
+    pipeline.register('ui', createFailureOverlayLayer(failureOverlayOptions), {
+      id: 'ui-failure-overlay',
+      order: 45
+    });
+  }
+
   const pauseMenu = includePauseOverlay ? createPauseMenuController({ config: GAME_CONFIG }) : null;
   if (includePauseOverlay && !pipeline.hasLayer('ui-pause-overlay')) {
     pipeline.register('ui', createPauseOverlayLayer(pauseOverlayOptions), {
@@ -518,6 +541,14 @@ export function bootstrapGame({
   const extraSystems = systems.filter((system) => !builtInNames.has(system.name));
   engineSystems.push(...extraSystems);
 
+  const controllerResetList = [];
+  if (pauseMenu) {
+    controllerResetList.push(pauseMenu);
+  }
+  if (terminalOverlays) {
+    controllerResetList.push(terminalOverlays);
+  }
+
   const onRestart = createChamberResetHandler({
     movement: movementSystem,
     cameraSystem,
@@ -528,7 +559,7 @@ export function bootstrapGame({
     energyManager,
     interaction,
     puzzle: puzzleSystem,
-    extraSystems: pauseMenu ? [pauseMenu, ...extraSystems] : extraSystems
+    extraSystems: [...controllerResetList, ...extraSystems]
   });
 
   const game = createGame({
@@ -539,7 +570,8 @@ export function bootstrapGame({
     systems: engineSystems,
     renderer,
     onRestart,
-    onPausedInput: pauseMenu ? pauseMenu.handlePausedInput : null
+    onPausedInput: pauseMenu ? pauseMenu.handlePausedInput : null,
+    onTerminalInput: terminalOverlays ? terminalOverlays.handleTerminalInput : null
   });
 
   const onResize = () => {

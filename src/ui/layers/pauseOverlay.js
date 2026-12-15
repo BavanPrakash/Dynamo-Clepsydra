@@ -140,7 +140,8 @@ export function createPauseMenuController({ config = GAME_CONFIG } = {}) {
  */
 export function createPauseOverlayLayer() {
   return function drawPauseOverlay({ ctx, state, palette, config }) {
-    if (state?.mode !== GAME_MODES.PAUSED) {
+    const puzzle = state?.systems?.puzzle;
+    if (state?.mode !== GAME_MODES.PAUSED || puzzle?.completed || puzzle?.failed) {
       return;
     }
 
