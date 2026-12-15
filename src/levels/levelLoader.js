@@ -538,6 +538,37 @@ export function createLevelLoader({
     resetControllers?.(ctx);
   }
 
+  function validateProgressionSelection(levelDef, enforceProgression) {
+    if (progression) {
+      if (progression.canSelectLevel(levelDef.number)) {
+        return;
+      }
+      const snap = progression.getSnapshot();
+      if (!enforceProgression) {
+        throw new RangeError(
+          `Cannot bypass progression to load locked level ${levelDef.number} (unlocked up to ${snap.unlockedLevel}): progression currentLevel cannot exceed unlockedLevel.`
+        );
+      }
+      throw new RangeError(
+        `Level ${levelDef.number} is locked (unlocked up to ${snap.unlockedLevel}).`
+      );
+    }
+
+    if (state) {
+      const prog = state.getSnapshot().progression;
+      if (levelDef.number > prog.unlockedLevel) {
+        if (!enforceProgression) {
+          throw new RangeError(
+            `Cannot bypass progression to load locked level ${levelDef.number} (unlocked up to ${prog.unlockedLevel}): state currentLevel cannot exceed unlockedLevel.`
+          );
+        }
+        throw new RangeError(
+          `Level ${levelDef.number} is locked (unlocked up to ${prog.unlockedLevel}).`
+        );
+      }
+    }
+  }
+
   function validateFlywheelEnergyBounds(levelDef) {
     if (!flywheel) {
       return;
@@ -645,13 +676,7 @@ export function createLevelLoader({
     // Pre-flight validation (zero live mutations).
     const targetLevel = resolveTargetDefinition(levelNumberOrDef);
 
-    if (enforceProgression && progression && !progression.canSelectLevel(targetLevel.number)) {
-      const snap = progression.getSnapshot();
-      throw new RangeError(
-        `Level ${targetLevel.number} is locked (unlocked up to ${snap.unlockedLevel}).`
-      );
-    }
-
+    validateProgressionSelection(targetLevel, enforceProgression);
     validateFlywheelEnergyBounds(targetLevel);
 
     const ctx = buildContext();
@@ -676,10 +701,8 @@ export function createLevelLoader({
         applyLevelToSystems(targetLevel, ctx);
 
         if (progression) {
-          if (progression.canSelectLevel(targetLevel.number)) {
-            progression.selectLevel(targetLevel.number, ctx);
-          }
-        } else if (state && targetLevel.number <= state.getSnapshot().progression.unlockedLevel) {
+          progression.selectLevel(targetLevel.number, ctx);
+        } else if (state) {
           state.setCurrentLevel(targetLevel.number);
         }
 

@@ -1041,3 +1041,182 @@ test('LevelLoader reports rolledBack: false and rollbackError details while reth
   assert.equal(failures[1].error, 'Primary string failure');
   assert.equal(failures[1].rollbackError, 'Rollback object failure');
 });
+
+test('loadLevel rejects enforceProgression=false for locked levels before mutating live state when progression is attached', () => {
+  const { fakeDoc, fakeWin } = createFakeDomEnv();
+  const storage = createMemoryStorage();
+  const level2 = makeLevel2Definition();
+
+  withMockRaf(() => {
+    const boot = bootstrapGame({
+      doc: fakeDoc,
+      win: fakeWin,
+      progressionOptions: { storage },
+      levels: [level2],
+    });
+
+    const events = [];
+    boot.events.on('game:stopped', () => events.push('game:stopped'));
+    boot.events.on('vessel:removed', () => events.push('vessel:removed'));
+    boot.events.on('gate:removed', () => events.push('gate:removed'));
+
+    assert.throws(
+      () => boot.levelLoader.loadLevel(2, { enforceProgression: false }),
+      (err) => err instanceof RangeError && /Cannot bypass progression to load locked level 2/i.test(err.message),
+    );
+
+    assert.equal(events.length, 0);
+    assert.equal(boot.levelLoader.getCurrentLevel().number, 1);
+    assert.equal(boot.progression.getSnapshot().currentLevel, 1);
+    assert.equal(boot.progression.getSnapshot().unlockedLevel, 1);
+    assert.deepEqual(boot.progression.getSnapshot().completedLevels, []);
+    assert.equal(boot.state.getSnapshot().progression.currentLevel, 1);
+    assert.equal(boot.state.getSnapshot().mode, GAME_MODES.RUNNING);
+
+    // Active chamber remains intact and completing it marks Level 1 (matching activeLevel), never Level 2.
+    boot.events.emit('puzzle:completed', { puzzleId: 'demo' });
+    assert.deepEqual(boot.progression.getSnapshot().completedLevels, [1]);
+    assert.equal(boot.progression.getSnapshot().unlockedLevel, 2);
+
+    boot.destroy();
+  });
+});
+
+test('loadLevel rejects enforceProgression=false for locked levels when only GameState is attached without ProgressionSystem', () => {
+  const events = createEventBus();
+  const state = createGameState(GAME_CONFIG, events);
+  state.setMode(GAME_MODES.READY);
+  state.setMode(GAME_MODES.RUNNING);
+
+  const player = createPlayer(GAME_CONFIG.player);
+  const waterVessels = createWaterVesselSystem({ events });
+  const siphons = createSiphonSystem({ waterVessels, events });
+  const interaction = createInteractionSystem({ player });
+  const gates = createGateSystem({ siphons, interaction, player, events });
+  const flywheel = createFlywheelSystem({ config: GAME_CONFIG.flywheel, events });
+  const energyManager = createEnergyManager({ flywheel, events });
+  const puzzle = createPuzzleSystem({
+    waterVessels,
+    siphons,
+    gates,
+    flywheel,
+    energyManager,
+    player,
+    events,
+  });
+
+  const level1 = {
+    number: 1,
+    id: 'l1-state-only',
+    name: 'Level 1',
+    vessels: DEFAULT_DEMO_VESSELS,
+    siphons: DEFAULT_DEMO_SIPHONS,
+    gates: DEFAULT_DEMO_GATES,
+    interactables: DEFAULT_CHAMBER_INTERACTABLES,
+    puzzle: DEFAULT_DEMO_PUZZLE,
+  };
+  const level2 = makeLevel2Definition();
+
+  const loader = createLevelLoader({
+    levels: [level1, level2],
+    initialLevelNumber: 1,
+    state,
+    events,
+    player,
+    waterVessels,
+    siphons,
+    gates,
+    interaction,
+    flywheel,
+    energyManager,
+    puzzle,
+  });
+
+  loader.loadLevel(1, { start: false, startLoop: false });
+  const removedEvents = [];
+  events.on('vessel:removed', () => removedEvents.push('vessel:removed'));
+  events.on('gate:removed', () => removedEvents.push('gate:removed'));
+
+  assert.throws(
+    () => loader.loadLevel(2, { enforceProgression: false, start: false, startLoop: false }),
+    (err) => err instanceof RangeError && /Cannot bypass progression to load locked level 2/i.test(err.message),
+  );
+
+  assert.equal(removedEvents.length, 0);
+  assert.equal(loader.getCurrentLevel().number, 1);
+  assert.equal(state.getSnapshot().progression.currentLevel, 1);
+  assert.equal(state.getSnapshot().progression.unlockedLevel, 1);
+});
+
+test('loadLevel with enforceProgression=false synchronizes unlocked level selection without auto-unlocking', () => {
+  const { fakeDoc, fakeWin } = createFakeDomEnv();
+  const storage = createMemoryStorage();
+  const level2 = makeLevel2Definition();
+  const level3 = makeLevel3SameSizeDistinctLayout();
+
+  withMockRaf(() => {
+    const boot = bootstrapGame({
+      doc: fakeDoc,
+      win: fakeWin,
+      progressionOptions: { storage },
+      levels: [level2, level3],
+    });
+
+    // Unlock Level 2 legitimately while staying on Level 1, then switch to Level 2 with enforceProgression: false.
+    boot.progression.completeCurrentLevel();
+    assert.equal(boot.progression.getSnapshot().unlockedLevel, 2);
+    assert.deepEqual(boot.progression.getSnapshot().completedLevels, [1]);
+
+    boot.levelLoader.loadLevel(2, { enforceProgression: false });
+
+    assert.equal(boot.levelLoader.getCurrentLevel().number, 2);
+    assert.equal(boot.progression.getSnapshot().currentLevel, 2);
+    assert.equal(boot.progression.getSnapshot().unlockedLevel, 2);
+    assert.deepEqual(boot.progression.getSnapshot().completedLevels, [1]);
+    assert.equal(boot.state.getSnapshot().progression.currentLevel, 2);
+
+    // Completing Level 2's puzzle completes Level 2 (active level matches progression.currentLevel).
+    boot.events.emit('puzzle:completed', { puzzleId: 'level-2-puzzle' });
+    assert.deepEqual(boot.progression.getSnapshot().completedLevels, [1, 2]);
+    assert.equal(boot.progression.getSnapshot().unlockedLevel, 3);
+
+    boot.destroy();
+  });
+});
+
+test('headless loadLevel without progression or state supports enforceProgression=false across arbitrary levels', () => {
+  const events = createEventBus();
+  const player = createPlayer(GAME_CONFIG.player);
+  const waterVessels = createWaterVesselSystem({ events });
+  const siphons = createSiphonSystem({ waterVessels, events });
+  const interaction = createInteractionSystem({ player });
+  const gates = createGateSystem({ siphons, interaction, player, events });
+
+  const level1 = {
+    number: 1,
+    id: 'l1-headless',
+    name: 'Headless 1',
+    vessels: DEFAULT_DEMO_VESSELS,
+    siphons: DEFAULT_DEMO_SIPHONS,
+    gates: DEFAULT_DEMO_GATES,
+    interactables: DEFAULT_CHAMBER_INTERACTABLES,
+  };
+  const level3 = makeLevel3SameSizeDistinctLayout();
+
+  const loader = createLevelLoader({
+    events,
+    player,
+    waterVessels,
+    siphons,
+    gates,
+    interaction,
+    levels: [level1, level3],
+  });
+
+  loader.loadLevel(1, { start: false, startLoop: false });
+  assert.equal(loader.getCurrentLevel().number, 1);
+
+  const loaded = loader.loadLevel(3, { enforceProgression: false, start: false, startLoop: false });
+  assert.equal(loaded.number, 3);
+  assert.equal(loader.getCurrentLevel().number, 3);
+});
