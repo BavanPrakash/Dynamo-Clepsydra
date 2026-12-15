@@ -1,6 +1,6 @@
 /**
  * UI and rendering module namespace.
- * Exports palette tokens, ordered render pipeline, Canvas 2D renderer, and world layers.
+ * Exports palette tokens, ordered render pipeline, Canvas 2D renderer, and world/UI layers.
  */
 export const UI_LAYER = Object.freeze({
   name: 'ui',
@@ -19,5 +19,7 @@ export {
   createAtmosphereLayer,
   createForegroundLayer,
   createPlayerLayer,
+  createInteractionHighlightLayer,
+  createInteractionPromptLayer,
   registerIndustrialWorldLayers
 } from './layers/index.js';

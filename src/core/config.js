@@ -1,6 +1,6 @@
 /**
  * Core foundational project metadata, loop timing defaults, display bounds,
- * player/collision/camera defaults, and declarative input bindings.
+ * player/collision/camera/interaction defaults, and declarative input bindings.
  */
 export const INPUT_BINDINGS = Object.freeze({
   moveUp: Object.freeze(['KeyW', 'ArrowUp']),
@@ -8,6 +8,7 @@ export const INPUT_BINDINGS = Object.freeze({
   moveLeft: Object.freeze(['KeyA', 'ArrowLeft']),
   moveRight: Object.freeze(['KeyD', 'ArrowRight']),
   chargeFlywheel: Object.freeze(['Space']),
+  interact: Object.freeze(['KeyE']),
   interactGate: Object.freeze(['KeyE', 'Enter']),
   pause: Object.freeze(['Escape', 'KeyP']),
   restart: Object.freeze(['KeyR'])
@@ -56,6 +57,15 @@ export const CAMERA_FOLLOW_CONFIG = Object.freeze({
   })
 });
 
+export const INTERACTION_CONFIG = Object.freeze({
+  defaultRange: 64,
+  defaultPriority: 0,
+  cooldownSeconds: 0.2,
+  feedbackDurationSeconds: 0.45,
+  keyLabel: 'E',
+  promptTransitionSpeed: 10
+});
+
 export const GAME_CONFIG = Object.freeze({
   id: 'dynamo-clepsydra',
   title: 'Dynamo Clepsydra',
@@ -73,5 +83,6 @@ export const GAME_CONFIG = Object.freeze({
   player: PLAYER_CONFIG,
   world: WORLD_CONFIG,
   collision: COLLISION_CONFIG,
-  cameraFollow: CAMERA_FOLLOW_CONFIG
+  cameraFollow: CAMERA_FOLLOW_CONFIG,
+  interaction: INTERACTION_CONFIG
 });

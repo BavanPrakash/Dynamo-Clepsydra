@@ -6,6 +6,10 @@ import {
   createLightingLayer
 } from './atmosphere.js';
 import { createPlayerLayer } from './player.js';
+import {
+  createInteractionHighlightLayer,
+  createInteractionPromptLayer
+} from './interaction.js';
 
 export {
   createBackgroundLayer,
@@ -15,7 +19,9 @@ export {
   createLightingLayer,
   createAtmosphereLayer,
   createForegroundLayer,
-  createPlayerLayer
+  createPlayerLayer,
+  createInteractionHighlightLayer,
+  createInteractionPromptLayer
 };
 
 /**

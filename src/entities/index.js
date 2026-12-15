@@ -1,6 +1,6 @@
 /**
  * Entities module namespace.
- * Exports player entity factory while keeping placeholder metadata intact.
+ * Exports player and interactable entity factories while preserving placeholder metadata.
  */
 export const ENTITIES_LAYER = Object.freeze({
   name: 'entities',
@@ -8,3 +8,4 @@ export const ENTITIES_LAYER = Object.freeze({
 });
 
 export { createPlayer } from './player.js';
+export { createInteractable } from './interactable.js';

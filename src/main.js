@@ -12,11 +12,14 @@ import { LEVELS_LAYER } from './levels/index.js';
 import {
   SYSTEMS_LAYER,
   createCameraFollowSystem,
+  createInteractionSystem,
   createMovementSystem
 } from './systems/index.js';
 import {
   UI_LAYER,
   createCanvasRenderer,
+  createInteractionHighlightLayer,
+  createInteractionPromptLayer,
   createPlayerLayer,
   createRenderPipeline,
   registerIndustrialWorldLayers
@@ -27,6 +30,52 @@ export const FOUNDATION_LAYERS = Object.freeze([
   ENTITIES_LAYER,
   LEVELS_LAYER,
   UI_LAYER
+]);
+
+const DEFAULT_CHAMBER_INTERACTABLES = Object.freeze([
+  Object.freeze({
+    id: 'chamber-turbine-core',
+    type: 'machinery',
+    x: 480,
+    y: 270,
+    range: 86,
+    priority: 2,
+    name: 'Clepsydra Turbine',
+    prompt: 'Inspect Mechanism',
+    onInteract: () => ({ success: true, message: 'Turbine Idle' })
+  }),
+  Object.freeze({
+    id: 'chamber-coil-sw',
+    type: 'coil',
+    x: 376,
+    y: 341,
+    range: 64,
+    priority: 1,
+    name: 'Inductive Coil (SW)',
+    prompt: 'Inspect Coil',
+    onInteract: () => ({ success: true, message: 'Coil Resonating' })
+  }),
+  Object.freeze({
+    id: 'chamber-coil-se',
+    type: 'coil',
+    x: 584,
+    y: 341,
+    range: 64,
+    priority: 1,
+    name: 'Inductive Coil (SE)',
+    prompt: 'Inspect Coil',
+    onInteract: () => ({ success: true, message: 'Coil Resonating' })
+  }),
+  Object.freeze({
+    id: 'chamber-manifold-west',
+    type: 'panel',
+    x: 172,
+    y: 270,
+    range: 64,
+    enabled: false,
+    name: 'West Valve Manifold',
+    prompt: 'Sealed Conduit'
+  })
 ]);
 
 /**
@@ -51,8 +100,8 @@ export function locateGameCanvas(doc = globalThis.document) {
 
 /**
  * Initializes the core engine, camera, render pipeline, Dark Industrial Fantasy
- * environment layers, player entity/movement, input bindings, and Canvas 2D renderer.
- * Returns null when DOM APIs are unavailable.
+ * environment layers, player entity/movement, contextual interaction system,
+ * input bindings, and Canvas 2D renderer. Returns null when DOM APIs are unavailable.
  */
 export function bootstrapGame({
   doc = globalThis.document,
@@ -62,10 +111,13 @@ export function bootstrapGame({
   camera: providedCamera,
   pipeline: providedPipeline,
   player: providedPlayer,
+  interactables = DEFAULT_CHAMBER_INTERACTABLES,
   includeWorldLayers = true,
   includePlayer = true,
+  includeInteraction = true,
   worldLayerOptions = {},
-  playerLayerOptions = {}
+  playerLayerOptions = {},
+  interactionLayerOptions = {}
 } = {}) {
   if (!doc || !win) {
     return null;
@@ -87,15 +139,37 @@ export function bootstrapGame({
     });
   const pipeline = providedPipeline ?? createRenderPipeline();
   const player = includePlayer ? (providedPlayer ?? createPlayer(GAME_CONFIG.player)) : null;
+  const interaction =
+    includePlayer && includeInteraction
+      ? createInteractionSystem({
+          player,
+          interactables,
+          config: GAME_CONFIG.interaction
+        })
+      : null;
 
   if (includeWorldLayers) {
     registerIndustrialWorldLayers(pipeline, worldLayerOptions);
+  }
+
+  if (interaction && !pipeline.hasLayer('world-interaction-highlight')) {
+    pipeline.register('entities', createInteractionHighlightLayer(), {
+      id: 'world-interaction-highlight',
+      order: -10
+    });
   }
 
   if (includePlayer && !pipeline.hasLayer('world-player')) {
     pipeline.register('entities', createPlayerLayer(playerLayerOptions), {
       id: 'world-player',
       order: 0
+    });
+  }
+
+  if (interaction && !pipeline.hasLayer('ui-interaction-prompt')) {
+    pipeline.register('ui', createInteractionPromptLayer(interactionLayerOptions), {
+      id: 'ui-interaction-prompt',
+      order: 20
     });
   }
 
@@ -118,6 +192,9 @@ export function bootstrapGame({
   const engineSystems = [];
   if (includePlayer && !systems.some((system) => system?.name === 'movement')) {
     engineSystems.push(createMovementSystem({ player }));
+  }
+  if (interaction && !systems.some((system) => system?.name === 'interaction')) {
+    engineSystems.push(interaction);
   }
   if (!systems.some((system) => system?.name === 'camera')) {
     engineSystems.push(
@@ -167,6 +244,7 @@ export function bootstrapGame({
     pipeline,
     renderer,
     player,
+    interaction,
     destroy
   });
 }
