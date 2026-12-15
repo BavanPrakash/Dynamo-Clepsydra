@@ -387,3 +387,129 @@ test('Contextual prompt and highlight UI render with Camera2D and hide when targ
 
   game.destroy();
 });
+
+test('InteractionPromptLayer clamps to all four screen edges and avoids active top HUD panels', () => {
+  const boxes = [];
+  let points = [];
+  const texts = [];
+  const ctx = {
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    save() {},
+    restore() {},
+    setTransform() {},
+    clearRect() {},
+    beginPath() {
+      points = [];
+    },
+    closePath() {},
+    moveTo(x, y) {
+      points.push({ x, y });
+    },
+    lineTo(x, y) {
+      points.push({ x, y });
+    },
+    quadraticCurveTo(cx, cy, x, y) {
+      points.push({ x: cx, y: cy }, { x, y });
+    },
+    fill() {
+      if (points.length >= 4) {
+        const xs = points.map((p) => p.x);
+        const ys = points.map((p) => p.y);
+        boxes.push({
+          left: Math.min(...xs),
+          right: Math.max(...xs),
+          top: Math.min(...ys),
+          bottom: Math.max(...ys)
+        });
+      }
+    },
+    stroke() {},
+    measureText: (s) => ({ width: s.length * 7 }),
+    fillText(text, x, y) {
+      texts.push({ text, x, y });
+    }
+  };
+
+  const camera = createCamera({ viewportWidth: 960, viewportHeight: 540 });
+  const palette = {
+    water: { cyanGlow: '#2ce6ff' },
+    ui: {
+      panelBg: 'rgba(10, 14, 20, 0.9)',
+      warning: '#e07b4f',
+      warningText: '#f3b192',
+      parchment: '#ddd6c7',
+      fontFamily: 'sans-serif'
+    }
+  };
+
+  const drawForTarget = (target, extraSystems = {}) => {
+    boxes.length = 0;
+    texts.length = 0;
+    const layer = createInteractionPromptLayer({ transitionSpeed: 100 });
+    layer({
+      ctx,
+      camera,
+      palette,
+      config: GAME_CONFIG,
+      elapsedSeconds: 1,
+      state: {
+        systems: {
+          interaction: {
+            activeTarget: target,
+            feedback: null
+          },
+          ...extraSystems
+        }
+      }
+    });
+    return boxes[0];
+  };
+
+  // Near all four edges (left, right, top, bottom) -> prompt remains strictly inside [14, W-14] x [14, H-14].
+  const edgeTargets = [
+    { id: 'left', x: 8, y: 270, name: 'Left Valve', prompt: 'Open', keyLabel: 'E' },
+    { id: 'right', x: 952, y: 270, name: 'Right Valve', prompt: 'Open', keyLabel: 'E' },
+    { id: 'top', x: 480, y: 10, name: 'Top Valve', prompt: 'Open', keyLabel: 'E' },
+    { id: 'bottom', x: 480, y: 530, name: 'Bottom Valve', prompt: 'Open', keyLabel: 'E' }
+  ];
+  for (const t of edgeTargets) {
+    const box = drawForTarget(t);
+    assert.ok(box.left >= 14, `${t.id} edge left (${box.left}) < 14`);
+    assert.ok(box.right <= 946, `${t.id} edge right (${box.right}) > 946`);
+    assert.ok(box.top >= 14, `${t.id} edge top (${box.top}) < 14`);
+    assert.ok(box.bottom <= 526, `${t.id} edge bottom (${box.bottom}) > 526`);
+  }
+
+  // Near top-left Flywheel HUD (22..274, 14..70) -> prompt avoids overlapping Flywheel HUD.
+  const overlaps = (a, b) =>
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+  const flywheelRect = { left: 22, top: 14, right: 274, bottom: 70 };
+  const nearFlywheel = drawForTarget(
+    { id: 'nw-valve', x: 140, y: 90, name: 'NW Sluice', prompt: 'Inspect', keyLabel: 'E' },
+    { flywheel: { energy: 50 } }
+  );
+  assert.equal(overlaps(nearFlywheel, flywheelRect), false);
+
+  // Near top-right Objective HUD (708..944, 14..80) -> prompt avoids overlapping Objective HUD.
+  const objectiveRect = { left: 708, top: 14, right: 944, bottom: 80 };
+  const nearObjective = drawForTarget(
+    { id: 'ne-valve', x: 820, y: 90, name: 'NE Sluice', prompt: 'Inspect', keyLabel: 'E' },
+    {
+      puzzle: {
+        hasPuzzle: true,
+        completed: false,
+        failed: false,
+        objectives: [{ id: 'o1', status: 'active', hiddenUntilUnlocked: false }]
+      }
+    }
+  );
+  assert.equal(overlaps(nearObjective, objectiveRect), false);
+});

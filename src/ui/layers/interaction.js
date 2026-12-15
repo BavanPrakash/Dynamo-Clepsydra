@@ -1,18 +1,102 @@
-import { INTERACTION_CONFIG } from '../../core/config.js';
+import { INTERACTION_CONFIG, PUZZLE_CONFIG } from '../../core/config.js';
+import {
+  drawIndustrialPanel,
+  drawRoundedRectPath,
+  measureTextWidth,
+  truncateTextToWidth
+} from './primitives.js';
 
-function drawRoundedRectPath(ctx, x, y, width, height, radius) {
-  const r = Math.min(radius, width * 0.5, height * 0.5);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + width - r, y);
-  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
-  ctx.lineTo(x + width, y + height - r);
-  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
-  ctx.lineTo(x + r, y + height);
-  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function rectsOverlap(x, y, width, height, rect) {
+  return x < rect.right && x + width > rect.left && y < rect.bottom && y + height > rect.top;
+}
+
+function collectHudKeepouts(state, config, canvasW) {
+  const keepouts = [];
+  const gap = 8;
+
+  if (state?.systems?.flywheel) {
+    keepouts.push({
+      left: Math.max(0, 22 - gap),
+      top: Math.max(0, 14 - gap),
+      right: 22 + 252 + gap,
+      bottom: 14 + 56 + gap
+    });
+  }
+
+  const puzzle = state?.systems?.puzzle;
+  if (puzzle?.hasPuzzle) {
+    let visibleCount = 0;
+    for (let i = 0; i < puzzle.objectives.length; i += 1) {
+      const obj = puzzle.objectives[i];
+      if (!(obj.hiddenUntilUnlocked && obj.status === 'locked')) {
+        visibleCount += 1;
+      }
+    }
+    if (visibleCount > 0 || puzzle.completed || puzzle.failed) {
+      const puzzleCfg = config?.puzzle ?? PUZZLE_CONFIG;
+      const hudW = puzzleCfg.hudWidth ?? PUZZLE_CONFIG.hudWidth;
+      const marginRight = puzzleCfg.hudMarginRight ?? PUZZLE_CONFIG.hudMarginRight;
+      const hudTop = puzzleCfg.hudTop ?? PUZZLE_CONFIG.hudTop;
+      const hudX = canvasW - hudW - marginRight;
+      const hudH = 26 + visibleCount * 20 + (visibleCount > 0 ? 8 : 4);
+      keepouts.push({
+        left: hudX - gap,
+        top: Math.max(0, hudTop - gap),
+        right: hudX + hudW + gap,
+        bottom: hudTop + hudH + gap
+      });
+    }
+  }
+
+  return keepouts;
+}
+
+function resolvePromptPosition(screenPos, cardWidth, cardHeight, canvasW, canvasH, keepouts) {
+  const margin = 14;
+  const maxX = Math.max(margin, canvasW - cardWidth - margin);
+  const maxY = Math.max(margin, canvasH - cardHeight - margin);
+
+  const centeredX = clamp(Math.round(screenPos.x - cardWidth * 0.5), margin, maxX);
+  const centeredY = clamp(Math.round(screenPos.y - cardHeight * 0.5), margin, maxY);
+  const aboveY = Math.round(screenPos.y - 36 - cardHeight);
+  const belowY = Math.round(screenPos.y + 34);
+  const leftX = Math.round(screenPos.x - 36 - cardWidth);
+  const rightX = Math.round(screenPos.x + 36);
+
+  const candidates = [
+    { x: centeredX, y: aboveY, inside: aboveY >= margin && aboveY <= maxY },
+    { x: centeredX, y: belowY, inside: belowY >= margin && belowY <= maxY },
+    { x: leftX, y: centeredY, inside: leftX >= margin && leftX <= maxX },
+    { x: rightX, y: centeredY, inside: rightX >= margin && rightX <= maxX }
+  ];
+
+  const clearOfKeepouts = (cx, cy) =>
+    keepouts.every((rect) => !rectsOverlap(cx, cy, cardWidth, cardHeight, rect));
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const c = candidates[i];
+    if (c.inside && clearOfKeepouts(c.x, c.y)) {
+      return { x: c.x, y: c.y };
+    }
+  }
+
+  // If still overlapping a top HUD region, try placing directly below that HUD keepout.
+  for (let i = 0; i < keepouts.length; i += 1) {
+    const pushDownY = clamp(keepouts[i].bottom, margin, maxY);
+    if (clearOfKeepouts(centeredX, pushDownY)) {
+      return { x: centeredX, y: pushDownY };
+    }
+  }
+
+  const fallback = candidates[0].inside ? candidates[0] : candidates[1];
+  return {
+    x: clamp(fallback.x, margin, maxX),
+    y: clamp(fallback.y, margin, maxY)
+  };
 }
 
 /**
@@ -144,42 +228,52 @@ export function createInteractionPromptLayer(options = {}) {
     const keyText = displayTarget.keyLabel ?? INTERACTION_CONFIG.keyLabel;
     const isRejected = hasActiveFeedback && feedback.status === 'rejected';
 
-    ctx.font = '600 13px "Segoe UI", system-ui, sans-serif';
-    const titleWidth =
-      typeof ctx.measureText === 'function' ? ctx.measureText(titleText).width : titleText.length * 7.5;
-    ctx.font = '500 11px "Segoe UI", system-ui, sans-serif';
-    const subWidth =
-      typeof ctx.measureText === 'function' ? ctx.measureText(subText).width : subText.length * 6.5;
-
     const badgeSize = 26;
     const padX = 12;
     const gap = 10;
-    const cardWidth = Math.max(152, Math.ceil(padX * 2 + badgeSize + gap + Math.max(titleWidth, subWidth)));
+    const fontFamily = palette.ui.fontFamily;
+    const maxCardWidth = Math.max(152, canvasW - 28);
+    const maxContentWidth = Math.max(60, maxCardWidth - padX * 2 - badgeSize - gap);
+
+    ctx.font = `600 13px ${fontFamily}`;
+    const safeTitle = truncateTextToWidth(ctx, titleText, maxContentWidth, { approxCharWidth: 7.5 });
+    const titleWidth = measureTextWidth(ctx, safeTitle, 7.5);
+
+    ctx.font = `500 11px ${fontFamily}`;
+    const safeSub = truncateTextToWidth(ctx, subText, maxContentWidth, { approxCharWidth: 6.5 });
+    const subWidth = measureTextWidth(ctx, safeSub, 6.5);
+
+    const cardWidth = Math.min(
+      maxCardWidth,
+      Math.max(152, Math.ceil(padX * 2 + badgeSize + gap + Math.max(titleWidth, subWidth)))
+    );
     const cardHeight = 44;
 
-    const cardX = Math.max(14, Math.min(canvasW - cardWidth - 14, Math.round(screenPos.x - cardWidth * 0.5)));
-    let cardY = Math.round(screenPos.y - 36 - cardHeight);
-    if (cardY < 14) {
-      cardY = Math.min(canvasH - cardHeight - 14, Math.round(screenPos.y + 34));
-    }
+    const keepouts = collectHudKeepouts(state, config, canvasW);
+    const { x: cardX, y: cardY } = resolvePromptPosition(
+      screenPos,
+      cardWidth,
+      cardHeight,
+      canvasW,
+      canvasH,
+      keepouts
+    );
 
     ctx.globalAlpha = promptAlpha;
 
-    // Dark translucent plate.
-    drawRoundedRectPath(ctx, cardX, cardY, cardWidth, cardHeight, 6);
-    ctx.fillStyle = 'rgba(10, 14, 20, 0.9)';
-    ctx.fill();
-
-    // Subtle brass outer border.
-    ctx.strokeStyle = isRejected ? 'rgba(224, 123, 79, 0.85)' : 'rgba(180, 134, 71, 0.78)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    // Inner hairline accent.
-    drawRoundedRectPath(ctx, cardX + 2, cardY + 2, cardWidth - 4, cardHeight - 4, 4.5);
-    ctx.strokeStyle = isRejected ? 'rgba(224, 123, 79, 0.25)' : 'rgba(44, 230, 255, 0.22)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    // Dark translucent plate with aged brass/copper border and hairline trim.
+    drawIndustrialPanel(ctx, {
+      x: cardX,
+      y: cardY,
+      width: cardWidth,
+      height: cardHeight,
+      radius: 6,
+      fillColor: palette.ui.panelBg,
+      borderColor: isRejected ? 'rgba(224, 123, 79, 0.85)' : 'rgba(180, 134, 71, 0.78)',
+      borderWidth: 1.5,
+      innerColor: isRejected ? 'rgba(224, 123, 79, 0.25)' : 'rgba(44, 230, 255, 0.22)',
+      innerInset: 2
+    });
 
     // Glowing cyan keyboard key indicator badge.
     const badgeX = cardX + padX;
@@ -187,26 +281,26 @@ export function createInteractionPromptLayer(options = {}) {
     drawRoundedRectPath(ctx, badgeX, badgeY, badgeSize, badgeSize, 4);
     ctx.fillStyle = isRejected ? 'rgba(64, 30, 22, 0.92)' : 'rgba(14, 42, 58, 0.92)';
     ctx.fill();
-    ctx.strokeStyle = isRejected ? '#e07b4f' : palette.water.cyanGlow;
+    ctx.strokeStyle = isRejected ? palette.ui.warning : palette.water.cyanGlow;
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
     if (typeof ctx.fillText === 'function') {
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
-      ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
-      ctx.fillStyle = isRejected ? '#f3b192' : palette.water.cyanGlow;
+      ctx.font = `700 13px ${fontFamily}`;
+      ctx.fillStyle = isRejected ? palette.ui.warningText : palette.water.cyanGlow;
       ctx.fillText(keyText, badgeX + badgeSize * 0.5, badgeY + badgeSize * 0.5 + 0.5);
 
       const textX = badgeX + badgeSize + gap;
       ctx.textAlign = 'left';
-      ctx.font = '600 13px "Segoe UI", system-ui, sans-serif';
+      ctx.font = `600 13px ${fontFamily}`;
       ctx.fillStyle = palette.ui.parchment;
-      ctx.fillText(titleText, textX, cardY + 15);
+      ctx.fillText(safeTitle, textX, cardY + 15);
 
-      ctx.font = '500 11px "Segoe UI", system-ui, sans-serif';
+      ctx.font = `500 11px ${fontFamily}`;
       ctx.fillStyle = isRejected ? '#f0a684' : '#8edce8';
-      ctx.fillText(subText, textX, cardY + 30);
+      ctx.fillText(safeSub, textX, cardY + 30);
     }
 
     ctx.globalAlpha = 1;

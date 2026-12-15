@@ -21,7 +21,7 @@ import {
   createSiphonSystem,
   createWaterVesselSystem
 } from '../src/systems/index.js';
-import { createCanvasRenderer, createObjectiveHudLayer } from '../src/ui/index.js';
+import { PALETTE, createCanvasRenderer, createObjectiveHudLayer } from '../src/ui/index.js';
 import {
   DEFAULT_CHAMBER_INTERACTABLES,
   DEFAULT_DEMO_GATES,
@@ -629,6 +629,210 @@ test('Default demo puzzle completes end-to-end via flywheel, manual gate opening
   input.handleKeyUp('KeyE');
   assert.equal(puzzleSystem.isObjectiveCompleted('inspect-turbine'), true);
   assert.equal(puzzleSystem.isCompleted(), true);
+
+  game.destroy();
+});
+
+test('ObjectiveHudLayer avoids east demo vessel, truncates long labels preserving (Opt), and suppresses empty panels', () => {
+  const filledBoxes = [];
+  let pathPoints = [];
+  const texts = [];
+  const ops = [];
+  const ctx = {
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    save() {},
+    restore() {},
+    setTransform() {},
+    clearRect() {},
+    fillRect() {},
+    strokeRect() {},
+    drawImage() {},
+    beginPath() {
+      pathPoints = [];
+    },
+    closePath() {},
+    moveTo(x, y) {
+      pathPoints.push({ x, y });
+    },
+    lineTo(x, y) {
+      pathPoints.push({ x, y });
+    },
+    quadraticCurveTo(cpx, cpy, x, y) {
+      pathPoints.push({ x: cpx, y: cpy }, { x, y });
+    },
+    arc() {},
+    fill() {
+      ops.push('fill');
+      if (pathPoints.length >= 4) {
+        const xs = pathPoints.map((p) => p.x);
+        const ys = pathPoints.map((p) => p.y);
+        filledBoxes.push({
+          left: Math.min(...xs),
+          right: Math.max(...xs),
+          top: Math.min(...ys),
+          bottom: Math.max(...ys)
+        });
+      }
+    },
+    stroke() {
+      ops.push('stroke');
+    },
+    measureText(str) {
+      return { width: str.length * 6.5 };
+    },
+    fillText(text, x, y) {
+      texts.push({ text, x, y });
+    },
+    createRadialGradient: () => ({ addColorStop() {} }),
+    createLinearGradient: () => ({ addColorStop() {} })
+  };
+
+  const mockCanvas = {
+    width: 960,
+    height: 540,
+    getContext: (type) => (type === '2d' ? ctx : null)
+  };
+
+  // 1. Default demo chamber: panel sits right of demo-vessel-east (642..698) without overlap.
+  const { game, puzzleSystem } = createPuzzleHarness({
+    interactables: DEFAULT_CHAMBER_INTERACTABLES,
+    vessels: DEFAULT_DEMO_VESSELS,
+    siphons: DEFAULT_DEMO_SIPHONS,
+    gates: DEFAULT_DEMO_GATES,
+    puzzle: DEFAULT_DEMO_PUZZLE
+  });
+
+  const renderer = createCanvasRenderer(mockCanvas, {
+    config: GAME_CONFIG,
+    includeDefaultBackdrop: false
+  });
+  renderer.registerLayer('ui', createObjectiveHudLayer(), { id: 'ui-objective-hud', order: 15 });
+
+  renderer.render(game.getState(), 0);
+  const panelBox = filledBoxes[0];
+  const eastVessel = DEFAULT_DEMO_VESSELS.find((v) => v.id === 'demo-vessel-east');
+  const eastRight = eastVessel.x + eastVessel.width * 0.5; // 670 + 28 = 698
+  assert.ok(panelBox, 'Expected Objective HUD panel to render');
+  assert.ok(
+    panelBox.left > eastRight,
+    `Objective HUD left (${panelBox.left}) must clear east demo vessel right (${eastRight})`
+  );
+
+  // 2. Excessively long titles truncate with ellipsis while preserving "(Opt)" and staying inside panel.
+  filledBoxes.length = 0;
+  texts.length = 0;
+  puzzleSystem.loadPuzzle({
+    id: 'overflow-test',
+    objectives: [
+      {
+        id: 'long-req',
+        title: 'Calibrate Primary Hydroelectric Coil Winding Array Mechanism',
+        required: true,
+        conditions: [{ type: 'flywheelEnergy', minEnergy: 10 }]
+      },
+      {
+        id: 'long-opt',
+        title: 'Inspect Every Auxiliary Brass Pressure Manifold Chamber Gauge',
+        required: false,
+        conditions: [{ type: 'gateState', gateId: 'demo-gate-upper', open: true }]
+      }
+    ]
+  });
+
+  renderer.render(game.getState(), 0);
+  const overflowPanel = filledBoxes[0];
+  const rowTexts = texts.filter((t) => t.text !== 'OBJECTIVES' && !/^\d+\/\d+$/.test(t.text));
+  assert.equal(rowTexts.length, 2);
+  assert.ok(rowTexts[0].text.includes('...'));
+  assert.ok(rowTexts[1].text.includes('...'));
+  assert.ok(rowTexts[1].text.endsWith(' (Opt)'));
+  for (const row of rowTexts) {
+    assert.ok(
+      row.x + row.text.length * 6.5 <= overflowPanel.right - 10,
+      `Row "${row.text}" exceeds panel right border`
+    );
+  }
+
+  // 3. All hidden & locked objectives suppress empty panel completely; solved/failed headers remain compact.
+  filledBoxes.length = 0;
+  texts.length = 0;
+  ops.length = 0;
+  const drawHud = createObjectiveHudLayer();
+  drawHud({
+    ctx,
+    palette: PALETTE,
+    config: GAME_CONFIG,
+    state: {
+      systems: {
+        puzzle: {
+          hasPuzzle: true,
+          completed: false,
+          failed: false,
+          completedRequiredCount: 0,
+          requiredCount: 1,
+          objectives: [
+            { id: 'h1', title: 'Hidden', status: 'locked', completed: false, required: true, hiddenUntilUnlocked: true }
+          ]
+        }
+      }
+    }
+  });
+  assert.equal(ops.length, 0);
+  assert.equal(texts.length, 0);
+
+  // When an objective unlocks, the panel appears dynamically.
+  drawHud({
+    ctx,
+    palette: PALETTE,
+    config: GAME_CONFIG,
+    state: {
+      systems: {
+        puzzle: {
+          hasPuzzle: true,
+          completed: false,
+          failed: false,
+          completedRequiredCount: 0,
+          requiredCount: 1,
+          objectives: [
+            { id: 'h1', title: 'Hidden Step', status: 'active', completed: false, required: true, hiddenUntilUnlocked: true }
+          ]
+        }
+      }
+    }
+  });
+  assert.ok(texts.some((t) => t.text === 'Hidden Step'));
+
+  // When failed or solved even with 0 visible rows, FAILED/SOLVED header remains visible without a blank row.
+  filledBoxes.length = 0;
+  texts.length = 0;
+  drawHud({
+    ctx,
+    palette: PALETTE,
+    config: GAME_CONFIG,
+    state: {
+      systems: {
+        puzzle: {
+          hasPuzzle: true,
+          completed: false,
+          failed: true,
+          completedRequiredCount: 0,
+          requiredCount: 1,
+          objectives: [
+            { id: 'h1', title: 'Hidden', status: 'locked', completed: false, required: true, hiddenUntilUnlocked: true }
+          ]
+        }
+      }
+    }
+  });
+  assert.ok(texts.some((t) => t.text === 'FAILED'));
+  assert.equal(filledBoxes[0].bottom - filledBoxes[0].top, 30);
 
   game.destroy();
 });

@@ -1,29 +1,11 @@
 import { PUZZLE_CONFIG } from '../../core/config.js';
-
-function drawRoundedRectPath(ctx, x, y, width, height, radius) {
-  const r = Math.min(radius, width * 0.5, height * 0.5);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + width - r, y);
-  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
-  ctx.lineTo(x + width, y + height - r);
-  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
-  ctx.lineTo(x + r, y + height);
-  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
+import { drawIndustrialPanel, truncateTextToWidth } from './primitives.js';
 
 /**
  * Screen-space Objective & Puzzle Status HUD layer rendered on the `ui` pass
  * from read-only state.systems.puzzle snapshots.
  */
 export function createObjectiveHudLayer(options = {}) {
-  const width = options.width ?? PUZZLE_CONFIG.hudWidth;
-  const marginRight = options.marginRight ?? PUZZLE_CONFIG.hudMarginRight;
-  const top = options.top ?? PUZZLE_CONFIG.hudTop;
-
   return function drawObjectiveHud({ ctx, state, palette, config }) {
     const puzzle = state?.systems?.puzzle;
     if (!puzzle || !puzzle.hasPuzzle) {
@@ -39,54 +21,63 @@ export function createObjectiveHudLayer(options = {}) {
       visibleObjectives.push(obj);
     }
 
+    const isCompleted = Boolean(puzzle.completed);
+    const isFailed = Boolean(puzzle.failed);
+
+    // Do not render an empty box when all objectives remain hidden unless solved/failed.
+    if (visibleObjectives.length === 0 && !isCompleted && !isFailed) {
+      return;
+    }
+
+    const puzzleCfg = config?.puzzle ?? PUZZLE_CONFIG;
+    const width = options.width ?? puzzleCfg.hudWidth ?? PUZZLE_CONFIG.hudWidth;
+    const marginRight =
+      options.marginRight ?? puzzleCfg.hudMarginRight ?? PUZZLE_CONFIG.hudMarginRight;
+    const top = options.top ?? puzzleCfg.hudTop ?? PUZZLE_CONFIG.hudTop;
+
     const canvasW = config.canvasWidth;
     const x = options.x ?? canvasW - width - marginRight;
     const y = top;
     const rowHeight = 20;
     const headerHeight = 26;
-    const padBottom = 8;
-    const height = headerHeight + Math.max(1, visibleObjectives.length) * rowHeight + padBottom;
-
-    const isCompleted = Boolean(puzzle.completed);
-    const isFailed = Boolean(puzzle.failed);
+    const padBottom = visibleObjectives.length > 0 ? 8 : 4;
+    const height = headerHeight + visibleObjectives.length * rowHeight + padBottom;
 
     // 1. Dark industrial panel & brass/cyan border.
-    drawRoundedRectPath(ctx, x, y, width, height, 6);
-    ctx.fillStyle = 'rgba(10, 14, 20, 0.88)';
-    ctx.fill();
-
-    ctx.strokeStyle = isCompleted
-      ? palette.water.cyanGlow
-      : isFailed
-        ? '#e07b4f'
-        : palette.metal.brass;
-    ctx.lineWidth = isCompleted ? 1.8 : 1.4;
-    ctx.stroke();
-
-    drawRoundedRectPath(ctx, x + 2.5, y + 2.5, width - 5, height - 5, 4);
-    ctx.strokeStyle = isCompleted
-      ? 'rgba(44, 230, 255, 0.25)'
-      : 'rgba(156, 90, 60, 0.35)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    drawIndustrialPanel(ctx, {
+      x,
+      y,
+      width,
+      height,
+      radius: 6,
+      fillColor: palette.ui.panelBg,
+      borderColor: isCompleted
+        ? palette.water.cyanGlow
+        : isFailed
+          ? palette.ui.warning
+          : palette.metal.brass,
+      borderWidth: isCompleted ? 1.8 : 1.4,
+      innerColor: isCompleted ? palette.ui.panelInnerCyan : palette.ui.panelInnerBrass
+    });
 
     // 2. Header row.
     const padX = 12;
     const headerY = y + 14;
+    const fontFamily = palette.ui.fontFamily;
     if (typeof ctx.fillText === 'function') {
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
-      ctx.font = '600 10.5px "Segoe UI", system-ui, sans-serif';
+      ctx.font = `600 10.5px ${fontFamily}`;
       ctx.fillStyle = palette.ui.parchment;
       ctx.fillText('OBJECTIVES', x + padX, headerY);
 
       ctx.textAlign = 'right';
-      ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
+      ctx.font = `700 10px ${fontFamily}`;
       if (isCompleted) {
         ctx.fillStyle = palette.water.cyanGlow;
         ctx.fillText('SOLVED', x + width - padX, headerY);
       } else if (isFailed) {
-        ctx.fillStyle = '#e07b4f';
+        ctx.fillStyle = palette.ui.warning;
         ctx.fillText('FAILED', x + width - padX, headerY);
       } else {
         ctx.fillStyle = palette.metal.brassBright;
@@ -98,15 +89,17 @@ export function createObjectiveHudLayer(options = {}) {
       }
     }
 
-    // 3. Objective checklist rows.
+    // 3. Objective checklist rows with width-safe ellipsis truncation.
+    const iconX = x + padX + 5;
+    const textX = iconX + 12;
+    const maxTextWidth = Math.max(0, x + width - padX - textX);
+
     for (let i = 0; i < visibleObjectives.length; i += 1) {
       const obj = visibleObjectives[i];
       const rowY = y + headerHeight + i * rowHeight + rowHeight * 0.5;
-      const iconX = x + padX + 5;
       const objDone = obj.completed;
       const objLocked = obj.status === 'locked';
 
-      // Status indicator circle / checkmark.
       ctx.beginPath();
       ctx.arc(iconX, rowY, 4.5, 0, Math.PI * 2);
       if (objDone) {
@@ -122,7 +115,7 @@ export function createObjectiveHudLayer(options = {}) {
         ctx.lineTo(iconX + 2.6, rowY - 2);
         ctx.stroke();
       } else if (objLocked) {
-        ctx.strokeStyle = '#475364';
+        ctx.strokeStyle = palette.ui.lockedStroke;
         ctx.lineWidth = 1.2;
         ctx.stroke();
       } else {
@@ -134,17 +127,18 @@ export function createObjectiveHudLayer(options = {}) {
       if (typeof ctx.fillText === 'function') {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.font = objDone
-          ? '500 11px "Segoe UI", system-ui, sans-serif'
-          : '600 11px "Segoe UI", system-ui, sans-serif';
+        ctx.font = objDone ? `500 11px ${fontFamily}` : `600 11px ${fontFamily}`;
         ctx.fillStyle = objDone
-          ? '#8fe9f7'
+          ? palette.ui.solvedLabel
           : objLocked
             ? palette.ui.muted
             : palette.ui.parchment;
 
-        const label = obj.required ? obj.title : `${obj.title} (Opt)`;
-        ctx.fillText(label, iconX + 12, rowY);
+        const label = truncateTextToWidth(ctx, obj.title, maxTextWidth, {
+          suffix: obj.required ? '' : ' (Opt)',
+          approxCharWidth: 6.2
+        });
+        ctx.fillText(label, textX, rowY);
       }
     }
   };

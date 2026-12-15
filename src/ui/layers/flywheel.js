@@ -1,19 +1,5 @@
 import { FLYWHEEL_CONFIG } from '../../core/config.js';
-
-function drawRoundedRectPath(ctx, x, y, width, height, radius) {
-  const r = Math.min(radius, width * 0.5, height * 0.5);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + width - r, y);
-  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
-  ctx.lineTo(x + width, y + height - r);
-  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
-  ctx.lineTo(x + r, y + height);
-  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
+import { drawIndustrialPanel, drawRoundedRectPath } from './primitives.js';
 
 /**
  * Screen-space Flywheel-Coil energy HUD layer rendered on the `ui` pass.
@@ -60,27 +46,22 @@ export function createFlywheelHudLayer(options = {}) {
     const isFull = Boolean(flywheel.fullyCharged);
     const pulse = 0.5 + 0.5 * Math.sin(now * pulseFrequency);
 
-    // 1. Dark industrial panel frame.
-    drawRoundedRectPath(ctx, x, y, width, height, 6);
-    ctx.fillStyle = 'rgba(10, 14, 20, 0.9)';
-    ctx.fill();
-
-    // Aged brass / copper border shifting to cyan glow when fully charged.
-    ctx.strokeStyle = isFull
-      ? palette.water.cyanGlow
-      : isCharging
-        ? palette.metal.brassBright
-        : palette.metal.brass;
-    ctx.lineWidth = isFull || isCharging ? 1.8 : 1.4;
-    ctx.stroke();
-
-    // Inner copper hairline accent.
-    drawRoundedRectPath(ctx, x + 2.5, y + 2.5, width - 5, height - 5, 4);
-    ctx.strokeStyle = isFull
-      ? 'rgba(44, 230, 255, 0.28)'
-      : 'rgba(156, 90, 60, 0.35)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    // 1. Dark industrial panel frame with aged brass/cyan border.
+    drawIndustrialPanel(ctx, {
+      x,
+      y,
+      width,
+      height,
+      radius: 6,
+      fillColor: palette.ui.panelBg,
+      borderColor: isFull
+        ? palette.water.cyanGlow
+        : isCharging
+          ? palette.metal.brassBright
+          : palette.metal.brass,
+      borderWidth: isFull || isCharging ? 1.8 : 1.4,
+      innerColor: isFull ? palette.ui.panelInnerCyan : palette.ui.panelInnerBrass
+    });
 
     // 2. Header row: title, charging/full badge, and exact energy percentage.
     const padX = 12;

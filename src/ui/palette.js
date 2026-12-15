@@ -38,6 +38,14 @@ export const PALETTE = Object.freeze({
     parchment: '#ddd6c7',
     muted: '#8b949e',
     frameBorder: 'rgba(180, 134, 71, 0.34)',
-    ironBorder: 'rgba(46, 56, 69, 0.65)'
+    ironBorder: 'rgba(46, 56, 69, 0.65)',
+    panelBg: 'rgba(10, 14, 20, 0.9)',
+    panelInnerBrass: 'rgba(156, 90, 60, 0.35)',
+    panelInnerCyan: 'rgba(44, 230, 255, 0.25)',
+    warning: '#e07b4f',
+    warningText: '#f3b192',
+    solvedLabel: '#8fe9f7',
+    lockedStroke: '#475364',
+    fontFamily: '"Segoe UI", system-ui, sans-serif'
   })
 });

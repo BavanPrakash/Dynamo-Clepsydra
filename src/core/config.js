@@ -125,8 +125,8 @@ export const PUZZLE_CONFIG = Object.freeze({
   defaultConditionMode: 'all',
   defaultSticky: false,
   defaultRequired: true,
-  hudWidth: 268,
-  hudMarginRight: 22,
+  hudWidth: 236,
+  hudMarginRight: 16,
   hudTop: 14
 });
 
