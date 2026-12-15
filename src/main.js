@@ -408,7 +408,8 @@ export function bootstrapGame({
           energyManager,
           waterVessels,
           siphons: siphonSystem,
-          gates: gateSystem
+          gates: gateSystem,
+          shadow: shadowSystem
         },
         config: GAME_CONFIG.puzzle,
         events,

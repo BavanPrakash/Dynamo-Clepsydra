@@ -170,6 +170,18 @@ function evaluateInteractionTriggered(condition, { triggeredInteractions }) {
   return triggeredInteractions.has(condition.interactableId);
 }
 
+function evaluateShadowCaught(_condition, { systems }) {
+  const shadowSystem = systems.shadow;
+  if (!shadowSystem) {
+    return false;
+  }
+  const snap = shadowSystem.getSnapshot?.();
+  if (!snap) {
+    return Boolean(shadowSystem.isEnabled?.() && shadowSystem.getShadow?.()?.isCaught?.());
+  }
+  return Boolean(snap.enabled && snap.caught);
+}
+
 function evaluateCustom(condition, payload) {
   return Boolean(condition.predicate(payload));
 }
@@ -184,7 +196,12 @@ export const DEFAULT_CONDITION_EVALUATORS = Object.freeze({
   flywheelEnergy: evaluateFlywheelEnergy,
   playerInZone: evaluatePlayerInZone,
   interactionTriggered: evaluateInteractionTriggered,
+  shadowCaught: evaluateShadowCaught,
   custom: evaluateCustom
+});
+
+const DEFAULT_FAILURE_REASONS = Object.freeze({
+  shadowCaught: 'Caught by the trailing shadow.'
 });
 
 function sortTopologically(objectives, byId) {
@@ -335,7 +352,9 @@ const REEVALUATION_EVENTS = Object.freeze([
   'flywheel:reset',
   'energy:consumed',
   'energy:low',
-  'energy:restored'
+  'energy:restored',
+  'shadow:caught',
+  'shadow:reset'
 ]);
 
 /**
@@ -553,7 +572,7 @@ export function createPuzzleSystem({
       const fc = currentPuzzle.failureConditions[i];
       if (evaluateCondition(fc, ctxOverride)) {
         puzzleStatus = PUZZLE_STATUS.FAILED;
-        failureReason = fc.reason ?? fc.type;
+        failureReason = fc.reason ?? DEFAULT_FAILURE_REASONS[fc.type] ?? fc.type;
         syncSlice(ctxOverride);
         if (!failureEmitted) {
           failureEmitted = true;

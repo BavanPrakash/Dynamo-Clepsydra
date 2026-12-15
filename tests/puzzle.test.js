@@ -10,6 +10,7 @@ import {
 } from '../src/core/index.js';
 import { createPlayer } from '../src/entities/index.js';
 import {
+  DEFAULT_CONDITION_EVALUATORS,
   OBJECTIVE_STATUS,
   PUZZLE_STATUS,
   createEnergyManager,
@@ -18,16 +19,24 @@ import {
   createInteractionSystem,
   createMovementSystem,
   createPuzzleSystem,
+  createShadowSystem,
   createSiphonSystem,
   createWaterVesselSystem
 } from '../src/systems/index.js';
-import { PALETTE, createCanvasRenderer, createObjectiveHudLayer } from '../src/ui/index.js';
+import {
+  PALETTE,
+  createCanvasRenderer,
+  createFailureOverlayLayer,
+  createObjectiveHudLayer,
+  createTerminalOverlayController
+} from '../src/ui/index.js';
 import {
   DEFAULT_CHAMBER_INTERACTABLES,
   DEFAULT_DEMO_GATES,
   DEFAULT_DEMO_PUZZLE,
   DEFAULT_DEMO_SIPHONS,
-  DEFAULT_DEMO_VESSELS
+  DEFAULT_DEMO_VESSELS,
+  createChamberResetHandler
 } from '../src/main.js';
 
 function createMockCanvas(width = 960, height = 540) {
@@ -833,6 +842,236 @@ test('ObjectiveHudLayer avoids east demo vessel, truncates long labels preservin
   });
   assert.ok(texts.some((t) => t.text === 'FAILED'));
   assert.equal(filledBoxes[0].bottom - filledBoxes[0].top, 30);
+
+  game.destroy();
+});
+
+test('shadowCaught evaluator handles unavailable, disabled, active-uncaught, and caught shadow states', () => {
+  const evalShadow = DEFAULT_CONDITION_EVALUATORS.shadowCaught;
+
+  assert.equal(evalShadow({ type: 'shadowCaught' }, { systems: {} }), false);
+  assert.equal(
+    evalShadow(
+      { type: 'shadowCaught' },
+      { systems: { shadow: { getSnapshot: () => ({ enabled: false, active: true, caught: true }) } } }
+    ),
+    false
+  );
+  assert.equal(
+    evalShadow(
+      { type: 'shadowCaught' },
+      { systems: { shadow: { getSnapshot: () => ({ enabled: true, active: true, caught: false }) } } }
+    ),
+    false
+  );
+  assert.equal(
+    evalShadow(
+      { type: 'shadowCaught' },
+      { systems: { shadow: { getSnapshot: () => ({ enabled: true, active: true, caught: true }) } } }
+    ),
+    true
+  );
+});
+
+test('Shadow failure is opt-in, reads authoritative snapshot on shadow:caught, and integrates cleanly with destroy and listener cleanup', () => {
+  const events = createEventBus();
+  const input = createInputController(GAME_CONFIG.inputBindings);
+  const player = createPlayer({ x: 480, y: 405, speed: 200 });
+  const movement = createMovementSystem({ player, bounds: GAME_CONFIG.world.bounds });
+  const flywheel = createFlywheelSystem({ config: GAME_CONFIG.flywheel, events });
+  const shadowSystem = createShadowSystem({
+    player,
+    worldBounds: GAME_CONFIG.world.bounds,
+    config: GAME_CONFIG.shadow,
+    events
+  });
+
+  // 1. Puzzle WITHOUT shadowCaught (e.g. DEFAULT_DEMO_PUZZLE) remains unaffected even when Shadow catches player.
+  const puzzleOptOut = createPuzzleSystem({
+    puzzle: DEFAULT_DEMO_PUZZLE,
+    systems: { player, flywheel, shadow: shadowSystem },
+    events
+  });
+
+  const game = createGame({
+    config: GAME_CONFIG,
+    events,
+    input,
+    systems: [movement, flywheel, shadowSystem, puzzleOptOut]
+  });
+  game.init();
+  game.start({ startLoop: false });
+
+  // Spurious shadow:caught event when authoritative shadow snapshot is NOT caught does NOT fail an opt-in puzzle either.
+  events.emit('shadow:caught', { fake: true });
+  assert.equal(puzzleOptOut.isFailed(), false);
+
+  // Move out & stand until real shadow catch occurs -> opt-out demo puzzle stays ACTIVE (unfailed).
+  input.handleKeyDown('KeyD', false);
+  game.step(0.5);
+  input.handleKeyUp('KeyD');
+  game.step(3.5);
+  assert.equal(shadowSystem.getSnapshot().caught, true);
+  assert.equal(puzzleOptOut.isFailed(), false);
+  game.destroy();
+
+  // 2. Opt-in puzzle fails immediately on shadow:caught, emits once, cleans up listeners on destroy(), and does not accumulate on reinit.
+  const bus2 = createEventBus();
+  const ctrl2 = createInputController(GAME_CONFIG.inputBindings);
+  const player2 = createPlayer({ x: 480, y: 405, speed: 200 });
+  const mov2 = createMovementSystem({ player: player2, bounds: GAME_CONFIG.world.bounds });
+  const shadow2 = createShadowSystem({
+    player: player2,
+    worldBounds: GAME_CONFIG.world.bounds,
+    config: GAME_CONFIG.shadow,
+    events: bus2
+  });
+  const puzzleOptIn = createPuzzleSystem({
+    puzzle: {
+      id: 'shadow-hazard-test',
+      objectives: [{ id: 'move', conditions: [{ type: 'playerInZone', x: 700, y: 405, radius: 20 }] }],
+      failureConditions: [{ type: 'shadowCaught' }]
+    },
+    systems: { player: player2, shadow: shadow2 },
+    events: bus2
+  });
+
+  const baselineShadowListeners = bus2.listenerCount('shadow:caught');
+  const game2 = createGame({
+    config: GAME_CONFIG,
+    events: bus2,
+    input: ctrl2,
+    systems: [mov2, shadow2, puzzleOptIn]
+  });
+
+  let failedCount = 0;
+  let lastFailedPayload = null;
+  bus2.on('puzzle:failed', (e) => {
+    failedCount += 1;
+    lastFailedPayload = e;
+  });
+
+  game2.init();
+  assert.equal(bus2.listenerCount('shadow:caught'), baselineShadowListeners + 1);
+  // Calling init() again / re-resetting puzzle must not stack duplicate listeners.
+  puzzleOptIn.reset();
+  assert.equal(bus2.listenerCount('shadow:caught'), baselineShadowListeners + 1);
+
+  game2.start({ startLoop: false });
+  ctrl2.handleKeyDown('KeyD', false);
+  game2.step(0.5);
+  ctrl2.handleKeyUp('KeyD');
+  game2.step(3.5);
+
+  assert.equal(shadow2.getSnapshot().caught, true);
+  assert.equal(puzzleOptIn.isFailed(), true);
+  assert.equal(failedCount, 1);
+  assert.equal(lastFailedPayload.reason, 'Caught by the trailing shadow.');
+
+  // Repeated shadow:caught emits must NOT produce duplicate puzzle:failed events.
+  bus2.emit('shadow:caught', {});
+  bus2.emit('shadow:caught', {});
+  assert.equal(failedCount, 1);
+
+  // Destroy removes PuzzleSystem EventBus subscriptions cleanly.
+  game2.destroy();
+  assert.equal(bus2.listenerCount('shadow:caught'), baselineShadowListeners);
+});
+
+test('Shadow catch triggers CHAMBER FAILURE overlay with configured reason and KeyR restart resets player, shadow, and puzzle cleanly', () => {
+  const { canvas, texts } = createMockCanvas();
+  const events = createEventBus();
+  const input = createInputController(GAME_CONFIG.inputBindings);
+  const camera = createCamera({
+    viewportWidth: GAME_CONFIG.canvasWidth,
+    viewportHeight: GAME_CONFIG.canvasHeight
+  });
+  const player = createPlayer(GAME_CONFIG.player);
+  const movement = createMovementSystem({ player, bounds: GAME_CONFIG.world.bounds });
+  const flywheel = createFlywheelSystem({ config: GAME_CONFIG.flywheel, events });
+  const energyManager = createEnergyManager({ flywheel, config: GAME_CONFIG.energy, events });
+  const shadowSystem = createShadowSystem({
+    player,
+    worldBounds: GAME_CONFIG.world.bounds,
+    config: GAME_CONFIG.shadow,
+    events
+  });
+  const puzzleSystem = createPuzzleSystem({
+    puzzle: {
+      id: 'chamber-shadow-fail',
+      objectives: [{ id: 'charge', title: 'Charge Coil', conditions: [{ type: 'flywheelEnergy', minEnergy: 25 }] }],
+      failureConditions: [{ type: 'shadowCaught', reason: 'Claimed by your temporal shadow.' }]
+    },
+    systems: { player, flywheel, energyManager, shadow: shadowSystem },
+    config: GAME_CONFIG.puzzle,
+    events
+  });
+  const terminalOverlay = createTerminalOverlayController({ config: GAME_CONFIG });
+
+  const renderer = createCanvasRenderer(canvas, {
+    config: GAME_CONFIG,
+    camera,
+    includeDefaultBackdrop: false
+  });
+  renderer.registerLayer('ui', createFailureOverlayLayer(), { id: 'ui-failure-overlay', order: 45 });
+
+  const onRestart = createChamberResetHandler({
+    movement,
+    flywheel,
+    energyManager,
+    shadow: shadowSystem,
+    puzzle: puzzleSystem,
+    extraSystems: [terminalOverlay]
+  });
+
+  const game = createGame({
+    config: GAME_CONFIG,
+    events,
+    input,
+    systems: [movement, flywheel, energyManager, shadowSystem, puzzleSystem],
+    renderer,
+    onRestart,
+    onTerminalInput: terminalOverlay.handleTerminalInput
+  });
+
+  game.init();
+  game.start({ startLoop: false });
+
+  // Trigger Shadow capture: walk away from spawn then wait for 3s shadow replay to catch player.
+  input.handleKeyDown('KeyD', false);
+  game.step(0.5);
+  input.handleKeyUp('KeyD');
+  game.step(3.5);
+
+  assert.equal(shadowSystem.getSnapshot().caught, true);
+  assert.equal(puzzleSystem.isFailed(), true);
+  assert.equal(puzzleSystem.getSnapshot().failureReason, 'Claimed by your temporal shadow.');
+
+  // CHAMBER FAILURE overlay displays configured shadow failure reason.
+  texts.length = 0;
+  game.render(0);
+  assert.ok(texts.some((t) => t.text === 'CHAMBER FAILURE'));
+  assert.ok(texts.some((t) => t.text === 'Claimed by your temporal shadow.'));
+  assert.ok(texts.some((t) => t.text === 'RESTART CHAMBER'));
+
+  // Press KeyR to restart -> resets player to spawn, Shadow dormant/cleared, Puzzle active, Failure overlay hidden.
+  input.handleKeyDown('KeyR', false);
+  game.step(0.016);
+  input.handleKeyUp('KeyR');
+
+  assert.deepEqual(player.getPosition(), {
+    x: GAME_CONFIG.player.spawnX,
+    y: GAME_CONFIG.player.spawnY
+  });
+  assert.equal(shadowSystem.getSnapshot().active, false);
+  assert.equal(shadowSystem.getSnapshot().caught, false);
+  assert.equal(shadowSystem.getSnapshot().historyLength, 0);
+  assert.equal(puzzleSystem.isFailed(), false);
+  assert.equal(puzzleSystem.getSnapshot().status, PUZZLE_STATUS.ACTIVE);
+
+  texts.length = 0;
+  game.render(0);
+  assert.equal(texts.some((t) => t.text === 'CHAMBER FAILURE'), false);
 
   game.destroy();
 });
