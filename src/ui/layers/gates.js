@@ -24,7 +24,7 @@ export function createGateLayer(options = {}) {
   const openProgressById = new Map();
   let lastElapsed = null;
 
-  return function drawGates({ ctx, state, palette, elapsedSeconds }) {
+  function drawGates({ ctx, state, palette, elapsedSeconds }) {
     const gateState = state?.systems?.gates;
     const gates = gateState?.gates;
     if (!gates || gates.length === 0) {

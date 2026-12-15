@@ -206,7 +206,7 @@ export function createInteractionPromptLayer(options = {}) {
   let lastElapsed = null;
   let cachedTarget = null;
 
-  return function drawInteractionPrompt({ ctx, state, camera, palette, config, elapsedSeconds }) {
+  function drawInteractionPrompt({ ctx, state, camera, palette, config, elapsedSeconds }) {
     const interaction = state?.systems?.interaction;
     if (!interaction) {
       return;

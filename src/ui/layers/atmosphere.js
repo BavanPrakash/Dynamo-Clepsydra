@@ -1,4 +1,9 @@
-import { DEFAULT_WORLD_LAYOUT, normalizeWorldLayout } from '../worldLayout.js';
+import {
+  DEFAULT_WORLD_LAYOUT,
+  attachLayoutAccessors,
+  createWorldLayoutState,
+  drawCachedWorldSurface
+} from '../worldLayout.js';
 
 function createSeededRandom(seed) {
   let state = seed >>> 0;
@@ -10,28 +15,13 @@ function createSeededRandom(seed) {
   };
 }
 
-function createLayoutAccessor(options = {}) {
-  if (typeof options.getLayout === 'function') {
-    return options.getLayout;
-  }
-  const staticLayout = options.layout ? normalizeWorldLayout(options.layout) : DEFAULT_WORLD_LAYOUT;
-  return () => ({ layout: staticLayout, version: 0 });
-}
-
-function getOrPaintSurface(surfaces, key, width, height, version, paintFn, originX = 0, originY = 0) {
-  const surface = surfaces?.getOrCreate?.(key, width, height);
+function getOrPaintSpriteSurface(surfaces, key, size, paintFn) {
+  const surface = surfaces?.getOrCreate?.(key, size, size);
   const sCtx = surface?.getContext?.('2d');
   if (surface && sCtx) {
-    if (!surface.__painted || surface.__layoutVersion !== version) {
-      sCtx.clearRect?.(0, 0, width, height);
-      sCtx.save?.();
-      if (originX !== 0 || originY !== 0) {
-        sCtx.translate?.(-originX, -originY);
-      }
-      paintFn(sCtx, width, height);
-      sCtx.restore?.();
+    if (!surface.__painted) {
+      paintFn(sCtx, size, size);
       surface.__painted = true;
-      surface.__layoutVersion = version;
     }
     return surface;
   }
@@ -53,43 +43,66 @@ function paintGlowSprite(ctx, size, innerColor, midColor) {
  * warm brass sconces, cyan conduit blooms, and blue-violet coil radiance).
  */
 export function createLightingLayer(options = {}) {
-  const getLayout = createLayoutAccessor(options);
+  const ownsLayoutState = !options.layoutState;
+  const hasFlatOverrides =
+    options.enableShadows !== undefined ||
+    options.enableLights !== undefined ||
+    options.glowIntensity !== undefined ||
+    options.ambientOpacity !== undefined;
+  const initialLayout =
+    options.layout ??
+    (hasFlatOverrides
+      ? {
+          lighting: {
+            enableShadows: options.enableShadows ?? DEFAULT_WORLD_LAYOUT.lighting.enableShadows,
+            enableLights: options.enableLights ?? DEFAULT_WORLD_LAYOUT.lighting.enableLights,
+            glowIntensity: options.glowIntensity ?? DEFAULT_WORLD_LAYOUT.lighting.glowIntensity,
+            ambientOpacity: options.ambientOpacity ?? DEFAULT_WORLD_LAYOUT.lighting.ambientOpacity
+          }
+        }
+      : DEFAULT_WORLD_LAYOUT);
+  const layoutState = options.layoutState ?? createWorldLayoutState(initialLayout);
 
   function paintStaticShadows(ctx, layout) {
-    const walk = layout.walkableBounds;
-    const floorW = walk.maxX - walk.minX;
+    const fb = layout.walkableBounds;
+    const floorW = fb.maxX - fb.minX;
 
     // Wall perimeter ambient occlusion.
-    const topAo = ctx.createLinearGradient(0, walk.minY, 0, walk.minY + 30);
+    const topAo = ctx.createLinearGradient(0, fb.minY, 0, fb.minY + 30);
     topAo.addColorStop(0, 'rgba(4, 6, 9, 0.72)');
     topAo.addColorStop(1, 'rgba(4, 6, 9, 0)');
     ctx.fillStyle = topAo;
-    ctx.fillRect(walk.minX, walk.minY, floorW, 30);
+    ctx.fillRect(fb.minX, fb.minY, floorW, 30);
 
-    const botAo = ctx.createLinearGradient(0, walk.maxY, 0, walk.maxY - 30);
+    const botAo = ctx.createLinearGradient(0, fb.maxY, 0, fb.maxY - 30);
     botAo.addColorStop(0, 'rgba(4, 6, 9, 0.72)');
     botAo.addColorStop(1, 'rgba(4, 6, 9, 0)');
     ctx.fillStyle = botAo;
-    ctx.fillRect(walk.minX, walk.maxY - 30, floorW, 30);
+    ctx.fillRect(fb.minX, fb.maxY - 30, floorW, 30);
 
-    // Drop shadows under flank metal platforms and pillars.
+    // Drop shadows under flank metal platforms and stone pillars.
     ctx.fillStyle = 'rgba(3, 5, 8, 0.56)';
     const platformShadows = layout.lighting.platformShadows;
     for (let i = 0; i < platformShadows.length; i += 1) {
-      const s = platformShadows[i];
-      ctx.fillRect(s.x, s.y, s.width, s.height);
+      const sh = platformShadows[i];
+      ctx.fillRect(sh.x, sh.y, sh.width, sh.height);
     }
 
     const pillarShadows = layout.lighting.pillarShadows;
     for (let i = 0; i < pillarShadows.length; i += 1) {
-      const s = pillarShadows[i];
-      ctx.fillRect(s.x, s.y, s.width, s.height);
+      const sh = pillarShadows[i];
+      ctx.fillRect(sh.x, sh.y, sh.width, sh.height);
     }
   }
 
-  function paintVignette(ctx, wb, width, height, ambientOpacity) {
+  function paintVignette(ctx, layout) {
+    const wb = layout.worldBounds;
+    const width = wb.maxX - wb.minX;
+    const height = wb.maxY - wb.minY;
     const cx = wb.minX + width * 0.5;
     const cy = wb.minY + height * 0.5;
+    const ambientOpacity = layout.lighting.ambientOpacity;
+
     const vig = ctx.createRadialGradient(cx, cy, width * 0.22, cx, cy, width * 0.65);
     vig.addColorStop(0, 'rgba(6, 8, 14, 0)');
     vig.addColorStop(0.65, `rgba(7, 9, 16, ${ambientOpacity * 0.55})`);
@@ -99,7 +112,7 @@ export function createLightingLayer(options = {}) {
   }
 
   function drawStamp(ctx, surfaces, key, size, inner, mid, cx, cy, drawSize, alpha) {
-    const sprite = getOrPaintSurface(surfaces, key, size, size, 0, (sCtx) =>
+    const sprite = getOrPaintSpriteSurface(surfaces, key, size, (sCtx) =>
       paintGlowSprite(sCtx, size, inner, mid)
     );
     ctx.globalAlpha = alpha;
@@ -116,56 +129,48 @@ export function createLightingLayer(options = {}) {
     ctx.fillRect(cx - drawSize * 0.5, cy - drawSize * 0.5, drawSize, drawSize);
   }
 
-  return function drawLighting({ ctx, surfaces, elapsedSeconds }) {
-    const { layout, version } = getLayout();
+  function drawLighting({ ctx, surfaces, elapsedSeconds }) {
+    const layout = layoutState.getLayout();
+    const version = layoutState.getVersion();
+    const lightCfg = layout.lighting;
     const wb = layout.worldBounds;
     const width = wb.maxX - wb.minX;
     const height = wb.maxY - wb.minY;
-    const enableShadows = options.enableShadows ?? layout.lighting.enableShadows;
-    const enableLights = options.enableLights ?? layout.lighting.enableLights;
-    const glowIntensity = options.glowIntensity ?? layout.lighting.glowIntensity;
-    const ambientOpacity = options.ambientOpacity ?? layout.lighting.ambientOpacity;
 
-    if (enableShadows) {
-      const shadowSurface = getOrPaintSurface(
+    if (lightCfg.enableShadows) {
+      drawCachedWorldSurface(
+        ctx,
         surfaces,
         'world:shadows-static',
+        wb.minX,
+        wb.minY,
         width,
         height,
         version,
-        (target) => paintStaticShadows(target, layout),
-        wb.minX,
-        wb.minY
+        (target) => paintStaticShadows(target, layout)
       );
-      if (shadowSurface) {
-        ctx.drawImage(shadowSurface, wb.minX, wb.minY, width, height);
-      } else {
-        paintStaticShadows(ctx, layout);
-      }
 
-      const vignetteSurface = getOrPaintSurface(
+      drawCachedWorldSurface(
+        ctx,
         surfaces,
         'world:lighting-vignette',
+        wb.minX,
+        wb.minY,
         width,
         height,
         version,
-        (target) => paintVignette(target, wb, width, height, ambientOpacity),
-        wb.minX,
-        wb.minY
+        (target) => paintVignette(target, layout)
       );
-      if (vignetteSurface) {
-        ctx.drawImage(vignetteSurface, wb.minX, wb.minY, width, height);
-      } else {
-        paintVignette(ctx, wb, width, height, ambientOpacity);
-      }
     }
 
-    if (enableLights) {
+    if (lightCfg.enableLights) {
       const pulse = 0.85 + 0.15 * Math.sin((elapsedSeconds ?? 0) * 2.1);
+      const glowIntensity = lightCfg.glowIntensity;
       ctx.globalCompositeOperation = 'lighter';
 
-      const turbineBloom = layout.lighting.turbineBloom;
-      if (turbineBloom) {
+      // Turbine energy blooms.
+      for (let i = 0; i < lightCfg.turbineBlooms.length; i += 1) {
+        const bloom = lightCfg.turbineBlooms[i];
         drawStamp(
           ctx,
           surfaces,
@@ -173,16 +178,16 @@ export function createLightingLayer(options = {}) {
           160,
           'rgba(44, 230, 255, 0.36)',
           'rgba(23, 107, 140, 0.14)',
-          turbineBloom.x,
-          turbineBloom.y,
-          turbineBloom.size * pulse,
+          bloom.x,
+          bloom.y,
+          bloom.size * pulse,
           glowIntensity
         );
       }
 
-      const coilLights = layout.lighting.coilLights;
-      for (let i = 0; i < coilLights.length; i += 1) {
-        const light = coilLights[i];
+      // Inductive blue-violet coil light pools.
+      for (let i = 0; i < lightCfg.coilLights.length; i += 1) {
+        const light = lightCfg.coilLights[i];
         drawStamp(
           ctx,
           surfaces,
@@ -192,14 +197,14 @@ export function createLightingLayer(options = {}) {
           'rgba(58, 43, 122, 0.14)',
           light.x,
           light.y,
-          light.size,
+          125,
           glowIntensity * 0.9
         );
       }
 
-      const sconces = layout.lighting.sconces;
-      for (let i = 0; i < sconces.length; i += 1) {
-        const sconce = sconces[i];
+      // Warm brass wall sconce highlights on structural pillars.
+      for (let i = 0; i < lightCfg.sconces.length; i += 1) {
+        const sconce = lightCfg.sconces[i];
         drawStamp(
           ctx,
           surfaces,
@@ -209,38 +214,65 @@ export function createLightingLayer(options = {}) {
           'rgba(156, 90, 60, 0.09)',
           sconce.x,
           sconce.y,
-          sconce.size,
+          130,
           glowIntensity * 0.75
         );
       }
     }
-  };
+  }
+
+  return attachLayoutAccessors(drawLighting, layoutState, ownsLayoutState);
 }
 
 /**
  * Layer 6: Atmospheric effects (drifting industrial fog & pre-allocated dust/energy motes).
  */
 export function createAtmosphereLayer(options = {}) {
-  const getLayout = createLayoutAccessor(options);
-  let particles = [];
-  let cachedParticleVersion = -1;
-  let cachedWidth = -1;
-  let cachedHeight = -1;
+  const ownsLayoutState = !options.layoutState;
+  const hasFlatOverrides =
+    options.fogOpacity !== undefined ||
+    options.fogSpeed !== undefined ||
+    options.particleCount !== undefined ||
+    options.seed !== undefined ||
+    options.width !== undefined ||
+    options.height !== undefined;
+  const initialLayout =
+    options.layout ??
+    (hasFlatOverrides
+      ? {
+          atmosphere: {
+            fogOpacity: options.fogOpacity ?? DEFAULT_WORLD_LAYOUT.atmosphere.fogOpacity,
+            fogSpeed: options.fogSpeed ?? DEFAULT_WORLD_LAYOUT.atmosphere.fogSpeed,
+            particleCount: options.particleCount ?? DEFAULT_WORLD_LAYOUT.atmosphere.particleCount,
+            seed: options.seed ?? DEFAULT_WORLD_LAYOUT.atmosphere.seed,
+            bounds:
+              options.width !== undefined || options.height !== undefined
+                ? {
+                    minX: 0,
+                    minY: 0,
+                    maxX: options.width ?? 960,
+                    maxY: options.height ?? 540
+                  }
+                : DEFAULT_WORLD_LAYOUT.atmosphere.bounds
+          }
+        }
+      : DEFAULT_WORLD_LAYOUT);
+  const layoutState = options.layoutState ?? createWorldLayoutState(initialLayout);
 
-  function ensureParticles(width, height, seed, count, version) {
-    if (
-      cachedParticleVersion === version &&
-      cachedWidth === width &&
-      cachedHeight === height
-    ) {
-      return;
+  let builtSeed = null;
+  let builtCount = -1;
+  let particles = [];
+
+  function ensureParticles(seed, count) {
+    if (builtSeed === seed && builtCount === count) {
+      return particles;
     }
     const rand = createSeededRandom(seed);
     particles = Array.from({ length: count }, () => {
       const kindRoll = rand();
       return {
-        x0: rand() * width,
-        y0: rand() * height,
+        u0: rand(),
+        v0: rand(),
         vx: (rand() - 0.35) * 14,
         vy: -4 - rand() * 8,
         radius: 1 + rand() * 1.6,
@@ -248,9 +280,9 @@ export function createAtmosphereLayer(options = {}) {
         kind: kindRoll < 0.55 ? 'dust' : kindRoll < 0.82 ? 'cyan' : 'violet'
       };
     });
-    cachedParticleVersion = version;
-    cachedWidth = width;
-    cachedHeight = height;
+    builtSeed = seed;
+    builtCount = count;
+    return particles;
   }
 
   function paintFogPuff(ctx, size) {
@@ -263,43 +295,40 @@ export function createAtmosphereLayer(options = {}) {
     ctx.fillRect(0, 0, size, size);
   }
 
-  return function drawAtmosphere({ ctx, palette, surfaces, elapsedSeconds }) {
-    const { layout, version } = getLayout();
-    const wb = layout.worldBounds;
-    const w = options.width ?? wb.maxX - wb.minX;
-    const h = options.height ?? wb.maxY - wb.minY;
-    const originX = options.width !== undefined ? 0 : wb.minX;
-    const originY = options.height !== undefined ? 0 : wb.minY;
-    const fogOpacity = options.fogOpacity ?? layout.atmosphere.fogOpacity;
-    const fogSpeed = options.fogSpeed ?? layout.atmosphere.fogSpeed;
-    const particleCount = Math.min(options.particleCount ?? layout.atmosphere.particleCount, 64);
-    const seed = options.seed ?? layout.atmosphere.seed;
+  function drawAtmosphere({ ctx, palette, surfaces, elapsedSeconds }) {
+    const layout = layoutState.getLayout();
+    const atmo = layout.atmosphere;
+    const bounds = atmo.bounds;
+    const originX = bounds.minX;
+    const originY = bounds.minY;
+    const w = bounds.maxX - bounds.minX;
+    const h = bounds.maxY - bounds.minY;
     const t = elapsedSeconds ?? 0;
 
-    ensureParticles(w, h, seed, particleCount, version);
-
-    if (fogOpacity > 0) {
-      const fogSprite = getOrPaintSurface(surfaces, 'fx:fog-puff', 256, 256, 0, (sCtx) =>
+    if (atmo.fogOpacity > 0) {
+      const fogSprite = getOrPaintSpriteSurface(surfaces, 'fx:fog-puff', 256, (sCtx) =>
         paintFogPuff(sCtx, 256)
       );
-      ctx.globalAlpha = fogOpacity;
+      ctx.globalAlpha = atmo.fogOpacity;
 
-      const bandCount = Math.max(4, Math.ceil(h / 120));
-      for (let i = 0; i < bandCount; i += 1) {
-        const span = w + 320;
-        const fx = originX + (((i * 280 + t * (fogSpeed + i * 3)) % span) + span) % span - 160;
-        const fy = originY + 70 + (i / bandCount) * (h - 140) + Math.sin(t * 0.4 + i) * 12;
+      const span = w + 320;
+      const spacingX = w === 960 ? 280 : w * 0.29;
+      for (let i = 0; i < 4; i += 1) {
+        const fx = originX + (((i * spacingX + t * (atmo.fogSpeed + i * 3)) % span) - 160);
+        const baseY = h === 540 ? 70 + i * 95 : originY + (0.13 + i * 0.175) * h;
+        const fy = baseY + Math.sin(t * 0.4 + i) * 12;
         if (fogSprite) {
           ctx.drawImage(fogSprite, fx - 140, fy - 90, 280, 180);
         }
       }
     }
 
-    // Floating dust & cyan/violet dynamo motes computed deterministically from elapsed time.
-    for (let i = 0; i < particles.length; i += 1) {
-      const p = particles[i];
-      const px = originX + ((((p.x0 + p.vx * t) % w) + w) % w);
-      const py = originY + ((((p.y0 + p.vy * t) % h) + h) % h);
+    // Floating dust & cyan/violet dynamo motes wrapped inside level atmosphere bounds.
+    const activeParticles = ensureParticles(atmo.seed, atmo.particleCount);
+    for (let i = 0; i < activeParticles.length; i += 1) {
+      const p = activeParticles[i];
+      const px = originX + ((((p.u0 * w + p.vx * t) % w) + w) % w);
+      const py = originY + ((((p.v0 * h + p.vy * t) % h) + h) % h);
       const twinkle = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(t * 2.4 + p.phase));
 
       ctx.globalAlpha = twinkle;
@@ -315,7 +344,9 @@ export function createAtmosphereLayer(options = {}) {
       ctx.arc(px, py, p.radius, 0, Math.PI * 2);
       ctx.fill();
     }
-  };
+  }
+
+  return attachLayoutAccessors(drawAtmosphere, layoutState, ownsLayoutState);
 }
 
 /**
@@ -324,26 +355,28 @@ export function createAtmosphereLayer(options = {}) {
  */
 export function createForegroundLayer(options = {}) {
   const cacheKey = options.cacheKey ?? 'world:foreground';
-  const getLayout = createLayoutAccessor(options);
+  const ownsLayoutState = !options.layoutState;
+  const layoutState = options.layoutState ?? createWorldLayoutState(options.layout);
 
-  function paint(ctx, wb, palette) {
-    const left = wb.minX;
-    const top = wb.minY;
-    const right = wb.maxX;
-    const bottom = wb.maxY;
+  function paint(ctx, palette, layout) {
+    const wb = layout.worldBounds;
+    const minX = wb.minX;
+    const minY = wb.minY;
+    const maxX = wb.maxX;
+    const maxY = wb.maxY;
 
     // Overhead riveted iron diagonal corner girders.
     ctx.strokeStyle = '#0d1117';
     ctx.lineWidth = 14;
     ctx.beginPath();
-    ctx.moveTo(left - 10, top + 92);
-    ctx.lineTo(left + 106, top - 10);
-    ctx.moveTo(right + 10, top + 92);
-    ctx.lineTo(right - 106, top - 10);
-    ctx.moveTo(left - 10, bottom - 92);
-    ctx.lineTo(left + 106, bottom + 10);
-    ctx.moveTo(right + 10, bottom - 92);
-    ctx.lineTo(right - 106, bottom + 10);
+    ctx.moveTo(minX - 10, minY + 92);
+    ctx.lineTo(minX + 106, minY - 10);
+    ctx.moveTo(maxX + 10, minY + 92);
+    ctx.lineTo(maxX - 106, minY - 10);
+    ctx.moveTo(minX - 10, maxY - 92);
+    ctx.lineTo(minX + 106, maxY + 10);
+    ctx.moveTo(maxX + 10, maxY - 92);
+    ctx.lineTo(maxX - 106, maxY + 10);
     ctx.stroke();
 
     ctx.strokeStyle = palette.metal.iron;
@@ -352,14 +385,14 @@ export function createForegroundLayer(options = {}) {
 
     // Subtle brass girder rivets in corners.
     const bolts = [
-      [left + 34, top + 46],
-      [left + 62, top + 20],
-      [right - 34, top + 46],
-      [right - 62, top + 20],
-      [left + 34, bottom - 46],
-      [left + 62, bottom - 20],
-      [right - 34, bottom - 46],
-      [right - 62, bottom - 20]
+      [minX + 34, minY + 46],
+      [minX + 62, minY + 20],
+      [maxX - 34, minY + 46],
+      [maxX - 62, minY + 20],
+      [minX + 34, maxY - 46],
+      [minX + 62, maxY - 20],
+      [maxX - 34, maxY - 46],
+      [maxX - 62, maxY - 20]
     ];
     ctx.fillStyle = palette.metal.brassDim;
     for (const [bx, by] of bolts) {
@@ -369,28 +402,27 @@ export function createForegroundLayer(options = {}) {
     }
   }
 
-  return function drawForeground({ ctx, palette, surfaces }) {
-    const { layout, version } = getLayout();
+  function drawForeground({ ctx, palette, surfaces }) {
+    const layout = layoutState.getLayout();
     if (!layout.foreground.cornerTrusses) {
       return;
     }
+
     const wb = layout.worldBounds;
     const width = wb.maxX - wb.minX;
     const height = wb.maxY - wb.minY;
-    const cached = getOrPaintSurface(
+    drawCachedWorldSurface(
+      ctx,
       surfaces,
       cacheKey,
+      wb.minX,
+      wb.minY,
       width,
       height,
-      version,
-      (target) => paint(target, wb, palette),
-      wb.minX,
-      wb.minY
+      layoutState.getVersion(),
+      (target) => paint(target, palette, layout)
     );
-    if (cached) {
-      ctx.drawImage(cached, wb.minX, wb.minY, width, height);
-      return;
-    }
-    paint(ctx, wb, palette);
-  };
+  }
+
+  return attachLayoutAccessors(drawForeground, layoutState, ownsLayoutState);
 }

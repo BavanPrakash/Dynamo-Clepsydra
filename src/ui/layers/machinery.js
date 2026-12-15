@@ -1,43 +1,8 @@
-import { DEFAULT_WORLD_LAYOUT, normalizeWorldLayout } from '../worldLayout.js';
-
-function createLayoutAccessor(options = {}) {
-  if (typeof options.getLayout === 'function') {
-    return options.getLayout;
-  }
-  const staticLayout = options.layout ? normalizeWorldLayout(options.layout) : DEFAULT_WORLD_LAYOUT;
-  return () => ({ layout: staticLayout, version: 0 });
-}
-
-function drawCachedOrDirect(
-  targetCtx,
-  surfaces,
-  cacheKey,
-  originX,
-  originY,
-  width,
-  height,
-  layoutVersion,
-  paintFn
-) {
-  const cached = surfaces?.getOrCreate?.(cacheKey, width, height);
-  const cachedCtx = cached?.getContext?.('2d');
-  if (cached && cachedCtx) {
-    if (!cached.__painted || cached.__layoutVersion !== layoutVersion) {
-      cachedCtx.clearRect?.(0, 0, width, height);
-      cachedCtx.save?.();
-      if (originX !== 0 || originY !== 0) {
-        cachedCtx.translate?.(-originX, -originY);
-      }
-      paintFn(cachedCtx);
-      cachedCtx.restore?.();
-      cached.__painted = true;
-      cached.__layoutVersion = layoutVersion;
-    }
-    targetCtx.drawImage(cached, originX, originY, width, height);
-    return;
-  }
-  paintFn(targetCtx);
-}
+import {
+  attachLayoutAccessors,
+  createWorldLayoutState,
+  drawCachedWorldSurface
+} from '../worldLayout.js';
 
 function drawCopperPipe(ctx, x1, y1, x2, y2, thickness, palette) {
   ctx.lineCap = 'butt';
@@ -155,22 +120,29 @@ function drawCoilHousing(ctx, cx, cy, pulse, palette) {
  */
 export function createMachineryLayer(options = {}) {
   const staticCacheKey = options.cacheKey ?? 'world:machinery-static';
-  const getLayout = createLayoutAccessor(options);
+  const ownsLayoutState = !options.layoutState;
+  const layoutState = options.layoutState ?? createWorldLayoutState(options.layout);
 
-  function paintStatic(ctx, layout, palette) {
-    const pipes = layout.machinery.pipes;
-    for (let i = 0; i < pipes.length; i += 1) {
-      const pipe = pipes[i];
+  function paintStatic(ctx, palette, layout) {
+    const mach = layout.machinery;
+
+    // Copper hydraulic conduits configured in layout.
+    for (let i = 0; i < mach.pipes.length; i += 1) {
+      const pipe = mach.pipes[i];
       drawCopperPipe(ctx, pipe.x1, pipe.y1, pipe.x2, pipe.y2, pipe.thickness, palette);
-      for (let j = 0; j < pipe.flanges.length; j += 1) {
-        const f = pipe.flanges[j];
-        drawFlange(ctx, f.x, f.y, f.horizontal, f.size, palette);
-      }
     }
 
-    const manifolds = layout.machinery.manifolds;
-    for (let i = 0; i < manifolds.length; i += 1) {
-      const { x: mx, y: my } = manifolds[i];
+    // Pipe flanges.
+    for (let i = 0; i < mach.flanges.length; i += 1) {
+      const flange = mach.flanges[i];
+      drawFlange(ctx, flange.x, flange.y, flange.horizontal, flange.size, palette);
+    }
+
+    // Wall-side brass valve manifolds.
+    for (let i = 0; i < mach.manifolds.length; i += 1) {
+      const manifold = mach.manifolds[i];
+      const mx = manifold.x;
+      const my = manifold.y;
       ctx.fillStyle = palette.metal.ironDark;
       ctx.fillRect(mx - 18, my - 10, 36, 20);
       ctx.strokeStyle = palette.metal.brass;
@@ -183,41 +155,49 @@ export function createMachineryLayer(options = {}) {
       ctx.stroke();
     }
 
-    const stator = layout.machinery.stator;
-    if (stator) {
+    // Central brass turbine stator collar.
+    if (mach.stator) {
       ctx.strokeStyle = palette.metal.brass;
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(stator.x, stator.y, stator.radius, 0, Math.PI * 2);
+      ctx.arc(mach.stator.x, mach.stator.y, mach.stator.radius, 0, Math.PI * 2);
       ctx.stroke();
     }
   }
 
-  return function drawMachinery({ ctx, palette, surfaces, elapsedSeconds }) {
-    const { layout, version } = getLayout();
+  function drawMachinery({ ctx, palette, surfaces, elapsedSeconds }) {
+    const layout = layoutState.getLayout();
     const wb = layout.worldBounds;
     const width = wb.maxX - wb.minX;
     const height = wb.maxY - wb.minY;
+    const mach = layout.machinery;
 
-    drawCachedOrDirect(ctx, surfaces, staticCacheKey, wb.minX, wb.minY, width, height, version, (target) =>
-      paintStatic(target, layout, palette)
+    drawCachedWorldSurface(
+      ctx,
+      surfaces,
+      staticCacheKey,
+      wb.minX,
+      wb.minY,
+      width,
+      height,
+      layoutState.getVersion(),
+      (target) => paintStatic(target, palette, layout)
     );
 
     const t = elapsedSeconds ?? 0;
     const cyanPulse = 0.5 + 0.5 * Math.sin(t * 2.2);
     const violetPulse = 0.5 + 0.5 * Math.sin(t * 2.8 + 1.1);
 
-    // Glowing cyan energy conduits embedded in configured channels.
-    const conduits = layout.machinery.conduits;
-    if (conduits.length > 0) {
+    // Glowing cyan energy conduits embedded in the floor channels.
+    if (mach.conduits.length > 0) {
       ctx.save();
       ctx.strokeStyle = palette.water.mid;
       ctx.lineWidth = 6;
       ctx.beginPath();
-      for (let i = 0; i < conduits.length; i += 1) {
-        const c = conduits[i];
-        ctx.moveTo(c.x1, c.y1);
-        ctx.lineTo(c.x2, c.y2);
+      for (let i = 0; i < mach.conduits.length; i += 1) {
+        const line = mach.conduits[i];
+        ctx.moveTo(line.x1, line.y1);
+        ctx.lineTo(line.x2, line.y2);
       }
       ctx.stroke();
 
@@ -229,34 +209,33 @@ export function createMachineryLayer(options = {}) {
     }
 
     // Animated interlocking decorative brass & copper spur gears.
-    const gears = layout.machinery.gears;
-    for (let i = 0; i < gears.length; i += 1) {
-      const g = gears[i];
+    for (let i = 0; i < mach.gears.length; i += 1) {
+      const g = mach.gears[i];
       const fill = g.variant === 'copper' ? palette.metal.copper : palette.metal.brassDim;
       const stroke = g.variant === 'copper' ? palette.metal.brassBright : palette.metal.brass;
       drawGear(ctx, g.x, g.y, g.radius, g.teeth, t * g.speed + g.phase, fill, stroke);
     }
 
     // Central decorative rotor vane slowly idling inside the turbine socket.
-    const stator = layout.machinery.stator;
-    if (stator) {
+    if (mach.stator) {
       drawGear(
         ctx,
-        stator.x,
-        stator.y,
-        stator.rotorRadius,
-        stator.rotorTeeth,
-        t * stator.rotorSpeed,
+        mach.stator.x,
+        mach.stator.y,
+        mach.stator.rotorRadius,
+        mach.stator.rotorTeeth,
+        t * mach.stator.rotorSpeed,
         '#25313f',
         palette.metal.brass
       );
     }
 
-    // Inductive blue-violet dynamo coils positioned per layout.
-    const coils = layout.machinery.coils;
-    for (let i = 0; i < coils.length; i += 1) {
-      const coil = coils[i];
+    // Inductive blue-violet dynamo coils placed from layout.
+    for (let i = 0; i < mach.coils.length; i += 1) {
+      const coil = mach.coils[i];
       drawCoilHousing(ctx, coil.x, coil.y, coil.invertPulse ? 1 - violetPulse : violetPulse, palette);
     }
-  };
+  }
+
+  return attachLayoutAccessors(drawMachinery, layoutState, ownsLayoutState);
 }

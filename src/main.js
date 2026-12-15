@@ -300,6 +300,7 @@ export function bootstrapGame({
   gates = DEFAULT_DEMO_GATES,
   puzzle = DEFAULT_DEMO_PUZZLE,
   includeWorldLayers = true,
+  worldLayout = undefined,
   includePlayer = true,
   includeInteraction = true,
   includeFlywheel = true,
@@ -490,7 +491,10 @@ export function bootstrapGame({
     : null;
 
   const worldLayers = includeWorldLayers
-    ? registerIndustrialWorldLayers(pipeline, worldLayerOptions)
+    ? registerIndustrialWorldLayers(
+        pipeline,
+        worldLayout !== undefined ? { ...worldLayerOptions, layout: worldLayout } : worldLayerOptions
+      )
     : null;
 
   if (siphonSystem && !pipeline.hasLayer('world-siphons')) {
@@ -773,17 +777,6 @@ export function bootstrapGame({
   game.init();
   game.start();
 
-  const setWorldLayout = (nextLayout) => {
-    if (!worldLayers) {
-      return null;
-    }
-    const applied = worldLayers.setLayout(nextLayout, { renderer });
-    gateLayer?.reset?.();
-    interactionPromptLayer?.reset?.();
-    torqueEffectsLayer?.reset?.();
-    return applied;
-  };
-
   return Object.freeze({
     game,
     state,
@@ -793,7 +786,19 @@ export function bootstrapGame({
     pipeline,
     renderer,
     worldLayers,
-    setWorldLayout,
+    setWorldLayout(nextLayout) {
+      if (!worldLayers) {
+        return null;
+      }
+      const updated = worldLayers.setLayout(nextLayout);
+      for (let i = 0; i < worldLayers.cacheKeys.length; i += 1) {
+        renderer.invalidateSurface(worldLayers.cacheKeys[i]);
+      }
+      gateLayer?.reset?.();
+      interactionPromptLayer?.reset?.();
+      torqueEffectsLayer?.reset?.();
+      return updated;
+    },
     player,
     interaction,
     flywheel,
