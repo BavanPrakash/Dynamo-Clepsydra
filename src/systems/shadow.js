@@ -8,6 +8,36 @@ function assertFiniteNonNegative(value, label) {
   }
 }
 
+function assertFiniteNumber(value, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new TypeError(`${label} must be a finite number, received ${value}.`);
+  }
+}
+
+function normalizeWorldBounds(bounds) {
+  if (bounds === null) {
+    return null;
+  }
+  if (!bounds || typeof bounds !== 'object' || Array.isArray(bounds)) {
+    throw new TypeError('Shadow worldBounds must be a bounds object or null.');
+  }
+  assertFiniteNumber(bounds.minX, 'worldBounds.minX');
+  assertFiniteNumber(bounds.minY, 'worldBounds.minY');
+  assertFiniteNumber(bounds.maxX, 'worldBounds.maxX');
+  assertFiniteNumber(bounds.maxY, 'worldBounds.maxY');
+
+  if (bounds.maxX <= bounds.minX || bounds.maxY <= bounds.minY) {
+    throw new RangeError('Shadow worldBounds maxX/maxY must be greater than minX/minY.');
+  }
+
+  return Object.freeze({
+    minX: bounds.minX,
+    minY: bounds.minY,
+    maxX: bounds.maxX,
+    maxY: bounds.maxY
+  });
+}
+
 /**
  * Computes world-space Euclidean distance between two centered entities and
  * normalized proximity inside [0, 1] for warning/catch evaluation.
@@ -42,6 +72,8 @@ export function createShadowSystem({
   }
 
   let enabled = Boolean(config.enabled ?? SHADOW_CONFIG.enabled);
+  let activeWorldBounds =
+    worldBounds !== undefined ? normalizeWorldBounds(worldBounds) : null;
   const delaySeconds = config.delaySeconds ?? SHADOW_CONFIG.delaySeconds;
   const warningRadius = config.warningRadius ?? SHADOW_CONFIG.warningRadius;
   const catchRadius = config.catchRadius ?? SHADOW_CONFIG.catchRadius;
@@ -177,6 +209,37 @@ export function createShadowSystem({
     return true;
   }
 
+  function getWorldBounds() {
+    return activeWorldBounds ? Object.freeze({ ...activeWorldBounds }) : null;
+  }
+
+  function setWorldBounds(nextBounds, ctxOverride = lastContext) {
+    activeWorldBounds = normalizeWorldBounds(nextBounds);
+
+    if (activeWorldBounds && shadowEntity.isActive()) {
+      const dims = shadowEntity.getDimensions();
+      const sPos = shadowEntity.getPosition();
+      const clamped = clampPositionToBounds(
+        sPos.x,
+        sPos.y,
+        dims.width * 0.5,
+        dims.height * 0.5,
+        activeWorldBounds
+      );
+      if (clamped.hitX || clamped.hitY) {
+        shadowEntity.setPosition(clamped.x, clamped.y);
+      }
+      const pPos = player.getPosition();
+      lastDistance = Math.hypot(
+        pPos.x - shadowEntity.getPosition().x,
+        pPos.y - shadowEntity.getPosition().y
+      );
+      syncSlice(ctxOverride);
+    }
+
+    return getWorldBounds();
+  }
+
   function init(ctx) {
     lastContext = ctx ?? null;
     const pPos = player.getPosition();
@@ -256,7 +319,7 @@ export function createShadowSystem({
       return;
     }
 
-    if (worldBounds) {
+    if (activeWorldBounds) {
       const dims = shadowEntity.getDimensions();
       const sPos = shadowEntity.getPosition();
       const clamped = clampPositionToBounds(
@@ -264,7 +327,7 @@ export function createShadowSystem({
         sPos.y,
         dims.width * 0.5,
         dims.height * 0.5,
-        worldBounds
+        activeWorldBounds
       );
       if (clamped.hitX || clamped.hitY) {
         shadowEntity.setPosition(clamped.x, clamped.y);
@@ -371,6 +434,8 @@ export function createShadowSystem({
     destroy,
     isEnabled: () => enabled,
     setEnabled,
+    getWorldBounds,
+    setWorldBounds,
     getShadow: () => shadowEntity,
     getDistance: () => lastDistance,
     getSnapshot

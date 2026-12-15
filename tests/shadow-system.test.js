@@ -457,3 +457,80 @@ test('Variable delta-time stepping produces deterministic delayed replay positio
   assert.ok(Math.abs(fine.x - 300) < 1e-6);
   assert.ok(Math.abs(fine.y - 250) < 1e-6);
 });
+
+test('shadowSystem.setWorldBounds validates, defensively copies, clamps replay, and persists across reset', () => {
+  const { game, events, input, player, movement, shadowSystem } = createShadowHarness({
+    playerX: 480,
+    playerY: 405,
+    playerSpeed: 220
+  });
+
+  // 1. Default bounds match GAME_CONFIG.world.bounds
+  assert.deepEqual(shadowSystem.getWorldBounds(), GAME_CONFIG.world.bounds);
+
+  // 2. Reject invalid bounds consistently
+  assert.throws(() => shadowSystem.setWorldBounds([]), TypeError);
+  assert.throws(() => shadowSystem.setWorldBounds('bad'), TypeError);
+  assert.throws(
+    () => shadowSystem.setWorldBounds({ minX: Number.NaN, minY: 0, maxX: 500, maxY: 500 }),
+    TypeError
+  );
+  assert.throws(
+    () => shadowSystem.setWorldBounds({ minX: 100, minY: 0, maxX: 100, maxY: 500 }),
+    RangeError
+  );
+  assert.throws(
+    () => shadowSystem.setWorldBounds({ minX: 0, minY: 300, maxX: 500, maxY: 200 }),
+    RangeError
+  );
+
+  // 3. Defensive copying on input and frozen copy returned on getter
+  const incomingBounds = { minX: 100, minY: 100, maxX: 700, maxY: 500 };
+  const applied = shadowSystem.setWorldBounds(incomingBounds);
+  incomingBounds.maxX = 9999; // Mutating caller object must not leak inward
+  assert.deepEqual(applied, { minX: 100, minY: 100, maxX: 700, maxY: 500 });
+
+  const fetched = shadowSystem.getWorldBounds();
+  assert.deepEqual(fetched, { minX: 100, minY: 100, maxX: 700, maxY: 500 });
+  assert.equal(Object.isFrozen(fetched), true);
+  assert.throws(() => {
+    fetched.minX = -999;
+  }, TypeError);
+  assert.notEqual(fetched, applied);
+
+  // 4. Subsequent shadow updates clamp to newly shrunk world bounds (700 - halfWidth 12 = 688)
+  movement.setWorldGeometry({ bounds: { minX: 0, minY: 0, maxX: 1200, maxY: 800 } });
+  player.setPosition(850, 405);
+  game.step(0.5); // Departs spawn (480,405) -> (850,405) recorded inside history
+  game.step(3.0); // Exceeds 3s delay -> shadow activates on (850, 405), clamped to maxX - 12 = 688
+  assert.equal(shadowSystem.getSnapshot().active, true);
+  assert.equal(shadowSystem.getSnapshot().shadowPosition.x, 688);
+
+  // 5. Reconfiguring to tighter bounds clamps live active shadow immediately; null disables clamping
+  shadowSystem.setWorldBounds({ minX: 100, minY: 100, maxX: 600, maxY: 500 });
+  assert.equal(shadowSystem.getSnapshot().shadowPosition.x, 588);
+
+  shadowSystem.setWorldBounds(null);
+  assert.equal(shadowSystem.getWorldBounds(), null);
+  game.step(0.5);
+  assert.equal(shadowSystem.getSnapshot().shadowPosition.x, 850);
+
+  // 6. Reset preserves latest configured bounds while resetting history & state cleanly
+  shadowSystem.setWorldBounds({ minX: 200, minY: 120, maxX: 760, maxY: 480 });
+  const resetListenersBefore = events.listenerCount('shadow:reset');
+  shadowSystem.reset();
+  assert.deepEqual(shadowSystem.getWorldBounds(), { minX: 200, minY: 120, maxX: 760, maxY: 480 });
+  assert.equal(shadowSystem.getSnapshot().active, false);
+  assert.equal(shadowSystem.getSnapshot().historyLength, 0);
+  assert.equal(shadowSystem.getSnapshot().simulationTime, 0);
+
+  // Repeated reconfigurations & resets preserve listener stability
+  for (let i = 0; i < 3; i += 1) {
+    shadowSystem.setWorldBounds({ minX: 100 + i * 10, minY: 100, maxX: 700, maxY: 500 });
+    shadowSystem.reset();
+  }
+  assert.equal(events.listenerCount('shadow:reset'), resetListenersBefore);
+  assert.deepEqual(shadowSystem.getWorldBounds(), { minX: 120, minY: 100, maxX: 700, maxY: 500 });
+
+  game.destroy();
+});
