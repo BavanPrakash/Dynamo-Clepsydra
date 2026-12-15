@@ -5,16 +5,21 @@ import {
   GAME_CONFIG,
   TORQUE_CONFIG,
   FLYWHEEL_CONFIG,
+  SHADOW_CONFIG,
   createEventBus,
   createInputController,
   createGame
 } from '../src/core/index.js';
+import { createPlayer } from '../src/entities/index.js';
 import {
   TORQUE_STATES,
   createFlywheelSystem,
   createEnergyManager,
+  createMovementSystem,
+  createShadowSystem,
   createTorqueSystem
 } from '../src/systems/index.js';
+import { bootstrapGame, createChamberResetHandler } from '../src/main.js';
 
 function createTorqueHarness({
   torqueConfig = {},
@@ -70,6 +75,10 @@ test('TORQUE_CONFIG exposes frozen provisional defaults and attaches to GAME_CON
   assert.equal(TORQUE_CONFIG.disruptionDurationSeconds, 0.35);
   assert.equal(TORQUE_CONFIG.cooldownDurationSeconds, 1.5);
   assert.equal(TORQUE_CONFIG.postSpikeInstability, 20);
+  assert.equal(TORQUE_CONFIG.epicenterX, 480);
+  assert.equal(TORQUE_CONFIG.epicenterY, 270);
+  assert.equal(TORQUE_CONFIG.recoilDistance, 56);
+  assert.equal(TORQUE_CONFIG.recoilDurationSeconds, 0.25);
 });
 
 test('createTorqueSystem validates configuration bounds and numeric types', () => {
@@ -103,6 +112,22 @@ test('createTorqueSystem validates configuration bounds and numeric types', () =
   );
   assert.throws(
     () => createTorqueSystem({ config: { ...TORQUE_CONFIG, decayRatePerSecond: Number.NaN } }),
+    TypeError
+  );
+  assert.throws(
+    () => createTorqueSystem({ config: { ...TORQUE_CONFIG, recoilDistance: -10 } }),
+    RangeError
+  );
+  assert.throws(
+    () => createTorqueSystem({ config: { ...TORQUE_CONFIG, recoilDurationSeconds: -0.1 } }),
+    RangeError
+  );
+  assert.throws(
+    () => createTorqueSystem({ config: { ...TORQUE_CONFIG, epicenterX: Number.NaN } }),
+    TypeError
+  );
+  assert.throws(
+    () => createTorqueSystem({ config: { ...TORQUE_CONFIG, epicenterY: Number.POSITIVE_INFINITY } }),
     TypeError
   );
 });
@@ -431,4 +456,422 @@ test('snapshots are immutable and reset/destroy restore clean state and unsubscr
 
   torque.destroy();
   assert.equal(events.listenerCount('flywheel:reset'), initialListeners - 1);
+});
+
+function createRecoilHarness({
+  playerX = GAME_CONFIG.player.spawnX,
+  playerY = GAME_CONFIG.player.spawnY,
+  playerSpeed = GAME_CONFIG.player.speed,
+  obstacles = GAME_CONFIG.world.obstacles,
+  bounds = GAME_CONFIG.world.bounds,
+  torqueConfig = {},
+  includeShadow = false,
+  shadowConfig = SHADOW_CONFIG,
+  initialEnergy = 0
+} = {}) {
+  const events = createEventBus();
+  const input = createInputController(GAME_CONFIG.inputBindings);
+  const player = createPlayer({
+    x: playerX,
+    y: playerY,
+    speed: playerSpeed
+  });
+  const movement = createMovementSystem({
+    player,
+    obstacles,
+    bounds
+  });
+  const flywheel = createFlywheelSystem({ events, initialEnergy });
+  const energyManager = createEnergyManager({ flywheel, events });
+  const torque = createTorqueSystem({
+    flywheel,
+    energyManager,
+    player,
+    obstacles,
+    bounds,
+    events,
+    config: {
+      ...TORQUE_CONFIG,
+      enabled: true,
+      ...torqueConfig
+    }
+  });
+  const shadow = includeShadow
+    ? createShadowSystem({
+        player,
+        worldBounds: bounds,
+        config: shadowConfig,
+        events
+      })
+    : null;
+
+  const systems = [movement, flywheel, energyManager, torque];
+  if (shadow) {
+    systems.push(shadow);
+  }
+
+  const onRestart = createChamberResetHandler({
+    movement,
+    flywheel,
+    energyManager,
+    torque,
+    shadow
+  });
+
+  const game = createGame({
+    config: GAME_CONFIG,
+    input,
+    events,
+    systems,
+    onRestart
+  });
+  game.init();
+  game.start({ startLoop: false });
+
+  return {
+    events,
+    getState: () => game.getState(),
+    input,
+    player,
+    movement,
+    flywheel,
+    energyManager,
+    torque,
+    shadow,
+    game
+  };
+}
+
+test('critical spike applies configured outward recoil, preserves speed/facing, and syncs authoritative state', () => {
+  const { events, input, player, torque, getState, game } = createRecoilHarness({
+    playerX: 480,
+    playerY: 360,
+    torqueConfig: {
+      epicenterX: 480,
+      epicenterY: 270,
+      recoilDistance: 44,
+      recoilDurationSeconds: 0.25,
+      baseAccumulationRate: 100
+    }
+  });
+
+  const order = [];
+  const recoils = [];
+  events.on('torque:spikeTriggered', () => order.push('spike'));
+  events.on('torque:recoilApplied', (payload) => {
+    order.push('recoil');
+    recoils.push(payload);
+  });
+
+  const initialSpeed = player.getSpeed();
+  const initialFacing = player.getFacing();
+
+  input.handleKeyDown('Space', false);
+  game.step(1.0); // reaches criticalThreshold -> spike + recoil
+
+  assert.deepEqual(order, ['spike', 'recoil']);
+  assert.equal(recoils.length, 1);
+  assert.equal(recoils[0].spikeCount, 1);
+  assert.equal(recoils[0].previousPosition.x, 480);
+  assert.equal(recoils[0].previousPosition.y, 360);
+  assert.equal(recoils[0].position.x, 480);
+  assert.equal(recoils[0].position.y, 404);
+  assert.ok(Math.abs(recoils[0].displacement.distance - 44) < 1e-9);
+
+  // Player position and state slice match post-recoil position; speed & facing preserved
+  assert.equal(player.getPosition().x, 480);
+  assert.equal(player.getPosition().y, 404);
+  assert.equal(getState().systems.player.x, 480);
+  assert.equal(getState().systems.player.y, 404);
+  assert.equal(player.getSpeed(), initialSpeed);
+  assert.deepEqual(player.getFacing(), initialFacing);
+
+  const snap = torque.getSnapshot();
+  assert.equal(snap.recoilActive, true);
+  assert.equal(snap.recoilCount, 1);
+  assert.equal(snap.lastRecoilSpike, 1);
+  assert.equal(Object.isFrozen(snap.lastRecoilDirection), true);
+  assert.equal(Object.isFrozen(snap.lastRecoilDisplacement), true);
+
+  // Recoil happens only once per spike; subsequent step ticks recoilActive cleanly
+  game.step(0.15);
+  assert.equal(player.getPosition().y, 404);
+  assert.equal(recoils.length, 1);
+  assert.equal(torque.getSnapshot().recoilActive, true);
+
+  game.step(0.15);
+  assert.equal(torque.getSnapshot().recoilActive, false);
+
+  // Normal movement works immediately after recoil
+  input.handleKeyUp('Space');
+  input.handleKeyDown('KeyD', false);
+  game.step(0.25);
+  assert.ok(player.getPosition().x > 480);
+  assert.equal(player.getSpeed(), initialSpeed);
+
+  game.destroy();
+});
+
+test('recoil points diagonally away from epicenter, respects obstacles and world bounds, and survives player at epicenter', () => {
+  // Diagonal vector (3-4-5 triangle): epicenter (480, 270), player (510, 310) -> dir (0.6, 0.8)
+  const diag = createRecoilHarness({
+    playerX: 510,
+    playerY: 310,
+    obstacles: [],
+    torqueConfig: {
+      epicenterX: 480,
+      epicenterY: 270,
+      recoilDistance: 50,
+      baseAccumulationRate: 100
+    }
+  });
+  diag.input.handleKeyDown('Space', false);
+  diag.game.step(1.0);
+  assert.ok(Math.abs(diag.player.getPosition().x - 540) < 1e-9);
+  assert.ok(Math.abs(diag.player.getPosition().y - 350) < 1e-9);
+  diag.game.destroy();
+
+  // Solid obstacle blocking recoil path prevents tunneling
+  const obstacleBlocked = createRecoilHarness({
+    playerX: 580,
+    playerY: 270,
+    obstacles: [{ id: 'test-wall', x: 610, y: 240, width: 16, height: 60 }],
+    torqueConfig: {
+      epicenterX: 480,
+      epicenterY: 270,
+      recoilDistance: 56,
+      baseAccumulationRate: 100
+    }
+  });
+  obstacleBlocked.input.handleKeyDown('Space', false);
+  obstacleBlocked.game.step(1.0);
+  // Wall left = 610, player halfWidth = 12 -> stops cleanly at x = 598
+  assert.equal(obstacleBlocked.player.getPosition().x, 598);
+  assert.equal(obstacleBlocked.player.getPosition().y, 270);
+  obstacleBlocked.game.destroy();
+
+  // World boundary clamping
+  const boundClamped = createRecoilHarness({
+    playerX: 885,
+    playerY: 270,
+    obstacles: [],
+    bounds: { minX: 56, minY: 44, maxX: 904, maxY: 496 },
+    torqueConfig: {
+      epicenterX: 480,
+      epicenterY: 270,
+      recoilDistance: 56,
+      baseAccumulationRate: 100
+    }
+  });
+  boundClamped.input.handleKeyDown('Space', false);
+  boundClamped.game.step(1.0);
+  // maxX = 904, player halfWidth = 12 -> max center x = 892
+  assert.equal(boundClamped.player.getPosition().x, 892);
+  assert.equal(boundClamped.getState().systems.player.x, 892);
+  boundClamped.game.destroy();
+
+  // Player at exact epicenter never yields NaN or Infinity
+  const atCenter = createRecoilHarness({
+    playerX: 480,
+    playerY: 270,
+    obstacles: [],
+    torqueConfig: {
+      epicenterX: 480,
+      epicenterY: 270,
+      recoilDistance: 56,
+      baseAccumulationRate: 100
+    }
+  });
+  atCenter.input.handleKeyDown('Space', false);
+  atCenter.game.step(1.0);
+  const centerPos = atCenter.player.getPosition();
+  assert.ok(Number.isFinite(centerPos.x) && Number.isFinite(centerPos.y));
+  assert.ok(Math.hypot(centerPos.x - 480, centerPos.y - 270) > 0);
+  atCenter.game.destroy();
+});
+
+test('subsequent spikes apply additional recoils, pause freezes recoil state, restart clears it, and disabled torque causes no recoil', () => {
+  // Subsequent spike + pause + restart (spawn at default GAME_CONFIG.player spawn, move near turbine)
+  const { input, player, torque, flywheel, getState, game } = createRecoilHarness({
+    obstacles: [],
+    torqueConfig: {
+      epicenterX: 480,
+      epicenterY: 270,
+      recoilDistance: 30,
+      recoilDurationSeconds: 0.25,
+      baseAccumulationRate: 100,
+      disruptionDurationSeconds: 0.2,
+      cooldownDurationSeconds: 0.3,
+      postSpikeInstability: 20
+    }
+  });
+  player.setPosition(480, 330);
+
+  input.handleKeyDown('Space', false);
+  game.step(1.0); // spike #1 -> recoil to y = 360
+  assert.equal(torque.getSnapshot().recoilCount, 1);
+  assert.equal(player.getPosition().y, 360);
+
+  // Wait through disruption + cooldown, then release and press Space for spike #2
+  game.step(0.6);
+  input.handleKeyUp('Space');
+  game.step(0.05);
+  input.handleKeyDown('Space', false);
+  game.step(1.0); // spike #2 -> recoil from 360 to 390
+  assert.equal(torque.getSnapshot().recoilCount, 2);
+  assert.equal(player.getPosition().y, 390);
+  assert.equal(torque.getSnapshot().recoilActive, true);
+
+  // Pause prevents cooldown/recoil countdown and prevents recoil trigger updates
+  game.pause();
+  const pausedRecoil = torque.getSnapshot().remainingRecoil;
+  game.step(0.5);
+  assert.equal(torque.getSnapshot().remainingRecoil, pausedRecoil);
+  assert.equal(player.getPosition().y, 390);
+
+  game.resume();
+  // Restart restores spawn position and clears recoil state
+  game.restart();
+  assert.equal(player.getPosition().x, GAME_CONFIG.player.spawnX);
+  assert.equal(player.getPosition().y, GAME_CONFIG.player.spawnY);
+  assert.equal(getState().systems.player.y, GAME_CONFIG.player.spawnY);
+  assert.equal(torque.getSnapshot().recoilCount, 0);
+  assert.equal(torque.getSnapshot().recoilActive, false);
+  assert.equal(torque.getSnapshot().lastRecoilSpike, 0);
+  assert.equal(torque.getSnapshot().lastRecoilDirection, null);
+  assert.equal(torque.getSnapshot().lastRecoilDisplacement, null);
+  assert.equal(flywheel.isChargingLocked(), false);
+  game.destroy();
+
+  // Default disabled torque produces no recoil
+  const disabled = createRecoilHarness({
+    playerX: 480,
+    playerY: 360,
+    torqueConfig: TORQUE_CONFIG
+  });
+  disabled.input.handleKeyDown('Space', false);
+  for (let i = 0; i < 4; i += 1) {
+    disabled.game.step(0.5);
+  }
+  assert.equal(disabled.torque.isEnabled(), false);
+  assert.equal(disabled.torque.getSnapshot().recoilCount, 0);
+  assert.equal(disabled.player.getPosition().y, 360);
+  disabled.game.destroy();
+});
+
+test('shadow records the post-recoil player position and bootstrapGame orders torque before shadow while staying disabled by default', () => {
+  const { input, player, shadow, game } = createRecoilHarness({
+    playerX: 480,
+    playerY: 360,
+    obstacles: [],
+    includeShadow: true,
+    shadowConfig: {
+      ...SHADOW_CONFIG,
+      delaySeconds: 1.0,
+      startupDepartureDistance: 10
+    },
+    torqueConfig: {
+      epicenterX: 480,
+      epicenterY: 270,
+      recoilDistance: 50,
+      baseAccumulationRate: 100
+    }
+  });
+
+  // Trigger spike + recoil on t = 0.5s
+  input.handleKeyDown('Space', false);
+  game.step(1.0);
+  assert.equal(player.getPosition().y, 410);
+
+  // Move player away so startupDepartureDistance is satisfied while shadow replays t = 1.0s
+  input.handleKeyUp('Space');
+  input.handleKeyDown('KeyD', false);
+  game.step(0.2);
+  input.handleKeyUp('KeyD');
+  // Advance until shadow sim time catches up past 1.0s replay of spike frame (t=1.0 -> at sim t=2.0)
+  game.step(0.8);
+
+  const shadowSnap = shadow.getSnapshot();
+  assert.equal(shadowSnap.active, true);
+  // At replay time ~1.0s (first step after spike recoil), shadow must reflect post-recoil y = 410
+  assert.ok(Math.abs(shadowSnap.shadowPosition.y - 410) < 1e-6);
+  game.destroy();
+
+  // Verify bootstrapGame wiring keeps torque disabled and orders movement -> ... -> torque -> shadow
+  const noop = () => {};
+  const fakeCtx = new Proxy(
+    {
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      measureText: () => ({ width: 0 }),
+      createRadialGradient: () => ({ addColorStop: noop }),
+      createLinearGradient: () => ({ addColorStop: noop })
+    },
+    {
+      get(target, prop) {
+        return prop in target ? target[prop] : noop;
+      }
+    }
+  );
+  const fakeCanvas = {
+    width: 960,
+    height: 540,
+    dataset: {},
+    style: {},
+    addEventListener: noop,
+    removeEventListener: noop,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 540 }),
+    getContext: (type) => (type === '2d' ? fakeCtx : null)
+  };
+  const fakeDoc = {
+    getElementById: (id) => (id === GAME_CONFIG.canvasId ? fakeCanvas : null)
+  };
+  const fakeWin = {
+    devicePixelRatio: 1,
+    addEventListener: noop,
+    removeEventListener: noop,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: noop
+  };
+
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = noop;
+
+  try {
+    const instance = bootstrapGame({ doc: fakeDoc, win: fakeWin });
+    assert.ok(instance);
+    assert.equal(instance.torque.isEnabled(), false);
+    const order = instance.getSystemOrder();
+    const moveIdx = order.indexOf('movement');
+    const flywheelIdx = order.indexOf('flywheel');
+    const energyIdx = order.indexOf('energy');
+    const torqueIdx = order.indexOf('torque');
+    const shadowIdx = order.indexOf('shadow');
+    const cameraIdx = order.indexOf('camera');
+    assert.ok(moveIdx >= 0 && flywheelIdx > moveIdx);
+    assert.ok(energyIdx > flywheelIdx && torqueIdx > energyIdx);
+    assert.ok(shadowIdx > torqueIdx && cameraIdx > shadowIdx);
+    instance.destroy();
+  } finally {
+    if (prevRaf === undefined) {
+      delete globalThis.requestAnimationFrame;
+    } else {
+      globalThis.requestAnimationFrame = prevRaf;
+    }
+    if (prevCancelRaf === undefined) {
+      delete globalThis.cancelAnimationFrame;
+    } else {
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  }
 });

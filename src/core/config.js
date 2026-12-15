@@ -157,7 +157,11 @@ export const TORQUE_CONFIG = Object.freeze({
   cooldownDurationSeconds: 1.5,
   postSpikeInstability: 20,
   cameraShakeIntensity: 5,
-  cameraShakeDuration: 0.25
+  cameraShakeDuration: 0.25,
+  epicenterX: 480,
+  epicenterY: 270,
+  recoilDistance: 56,
+  recoilDurationSeconds: 0.25
 });
 
 export const GAME_CONFIG = Object.freeze({

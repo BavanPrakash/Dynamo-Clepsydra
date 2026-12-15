@@ -1,4 +1,5 @@
-import { FLYWHEEL_CONFIG, TORQUE_CONFIG } from '../core/config.js';
+import { COLLISION_CONFIG, FLYWHEEL_CONFIG, TORQUE_CONFIG, WORLD_CONFIG } from '../core/config.js';
+import { resolveAxisSeparatedMove } from './collision.js';
 
 export const TORQUE_STATES = Object.freeze({
   NORMAL: 'normal',
@@ -31,6 +32,10 @@ function validateConfig(rawConfig) {
   const postSpikeInstability = cfg.postSpikeInstability ?? TORQUE_CONFIG.postSpikeInstability;
   const cameraShakeIntensity = cfg.cameraShakeIntensity ?? TORQUE_CONFIG.cameraShakeIntensity;
   const cameraShakeDuration = cfg.cameraShakeDuration ?? TORQUE_CONFIG.cameraShakeDuration;
+  const epicenterX = cfg.epicenterX ?? TORQUE_CONFIG.epicenterX;
+  const epicenterY = cfg.epicenterY ?? TORQUE_CONFIG.epicenterY;
+  const recoilDistance = cfg.recoilDistance ?? TORQUE_CONFIG.recoilDistance;
+  const recoilDurationSeconds = cfg.recoilDurationSeconds ?? TORQUE_CONFIG.recoilDurationSeconds;
 
   assertFiniteNumber(minInstability, 'Torque minInstability');
   assertFiniteNumber(maxInstability, 'Torque maxInstability');
@@ -46,6 +51,10 @@ function validateConfig(rawConfig) {
   assertFiniteNumber(postSpikeInstability, 'Torque postSpikeInstability');
   assertFiniteNumber(cameraShakeIntensity, 'Torque cameraShakeIntensity');
   assertFiniteNumber(cameraShakeDuration, 'Torque cameraShakeDuration');
+  assertFiniteNumber(epicenterX, 'Torque epicenterX');
+  assertFiniteNumber(epicenterY, 'Torque epicenterY');
+  assertFiniteNumber(recoilDistance, 'Torque recoilDistance');
+  assertFiniteNumber(recoilDurationSeconds, 'Torque recoilDurationSeconds');
 
   if (maxInstability <= minInstability) {
     throw new RangeError('Torque maxInstability must be greater than minInstability.');
@@ -68,6 +77,9 @@ function validateConfig(rawConfig) {
   if (cameraShakeIntensity < 0 || cameraShakeDuration < 0) {
     throw new RangeError('Torque camera shake values must be non-negative.');
   }
+  if (recoilDistance < 0 || recoilDurationSeconds < 0) {
+    throw new RangeError('Torque recoil distance and duration must be non-negative.');
+  }
   if (postSpikeInstability < minInstability || postSpikeInstability >= criticalThreshold) {
     throw new RangeError('Torque postSpikeInstability must be in [minInstability, criticalThreshold).');
   }
@@ -87,7 +99,11 @@ function validateConfig(rawConfig) {
     cooldownDurationSeconds,
     postSpikeInstability,
     cameraShakeIntensity,
-    cameraShakeDuration
+    cameraShakeDuration,
+    epicenterX,
+    epicenterY,
+    recoilDistance,
+    recoilDurationSeconds
   });
 }
 
@@ -99,6 +115,10 @@ function validateConfig(rawConfig) {
 export function createTorqueSystem({
   flywheel = null,
   energyManager = null,
+  player = null,
+  obstacles = WORLD_CONFIG.obstacles,
+  bounds = WORLD_CONFIG.bounds,
+  collision = COLLISION_CONFIG,
   camera = null,
   config = TORQUE_CONFIG,
   events: fallbackEvents = null
@@ -111,6 +131,13 @@ export function createTorqueSystem({
   let spikeCount = 0;
   let remainingDisruption = 0;
   let remainingCooldown = 0;
+  let remainingRecoil = 0;
+  let recoilCount = 0;
+  let lastRecoilSpike = 0;
+  let lastRecoilDirection = null;
+  let lastRecoilDisplacement = null;
+  let activeObstacles = [...obstacles];
+  let activeBounds = bounds ? { ...bounds } : null;
   let warningActive = false;
   let releasePending = false;
   let simulationTime = 0;
@@ -145,6 +172,14 @@ export function createTorqueSystem({
       spikeCount,
       remainingDisruption,
       remainingCooldown,
+      recoilActive: remainingRecoil > 0,
+      remainingRecoil,
+      recoilDurationSeconds: settings.recoilDurationSeconds,
+      recoilDistance: settings.recoilDistance,
+      recoilCount,
+      lastRecoilSpike,
+      lastRecoilDirection,
+      lastRecoilDisplacement,
       chargingLocked: isChargingLocked(),
       releasePending,
       warningActive,
@@ -219,6 +254,119 @@ export function createTorqueSystem({
     });
   }
 
+  function resolveRecoilDirection(playerPos) {
+    const vecX = playerPos.x - settings.epicenterX;
+    const vecY = playerPos.y - settings.epicenterY;
+    const distanceFromEpicenter = Math.hypot(vecX, vecY);
+
+    if (distanceFromEpicenter > 1e-6) {
+      return Object.freeze({
+        x: vecX / distanceFromEpicenter,
+        y: vecY / distanceFromEpicenter
+      });
+    }
+
+    const facing = player?.getFacing?.();
+    if (facing && Number.isFinite(facing.x) && Number.isFinite(facing.y)) {
+      const facingLen = Math.hypot(facing.x, facing.y);
+      if (facingLen > 1e-6) {
+        return Object.freeze({
+          x: -facing.x / facingLen,
+          y: -facing.y / facingLen
+        });
+      }
+    }
+
+    return Object.freeze({ x: 0, y: 1 });
+  }
+
+  function applyRecoil(ctx, currentSpikeCount) {
+    if (!player || lastRecoilSpike === currentSpikeCount) {
+      return null;
+    }
+
+    lastRecoilSpike = currentSpikeCount;
+    const startPos = player.getPosition();
+    const dims = player.getDimensions();
+    const direction = resolveRecoilDirection(startPos);
+    const targetDx = direction.x * settings.recoilDistance;
+    const targetDy = direction.y * settings.recoilDistance;
+    const totalTargetDist = Math.hypot(targetDx, targetDy);
+
+    let curX = startPos.x;
+    let curY = startPos.y;
+    let collidedX = false;
+    let collidedY = false;
+    let hitBounds = false;
+
+    if (totalTargetDist > 0) {
+      const maxStep = Math.max(1, Math.min(dims.width, dims.height) * 0.5);
+      const steps = Math.max(1, Math.ceil(totalTargetDist / maxStep));
+      let attemptedX = 0;
+      let attemptedY = 0;
+
+      for (let i = 0; i < steps; i += 1) {
+        const stepDx = i === steps - 1 ? targetDx - attemptedX : targetDx / steps;
+        const stepDy = i === steps - 1 ? targetDy - attemptedY : targetDy / steps;
+        attemptedX += stepDx;
+        attemptedY += stepDy;
+
+        const resolved = resolveAxisSeparatedMove({
+          x: curX,
+          y: curY,
+          width: dims.width,
+          height: dims.height,
+          dx: stepDx,
+          dy: stepDy,
+          obstacles: activeObstacles,
+          bounds: activeBounds,
+          epsilon: collision?.epsilon
+        });
+
+        curX = resolved.x;
+        curY = resolved.y;
+        if (resolved.collidedX) {
+          collidedX = true;
+        }
+        if (resolved.collidedY) {
+          collidedY = true;
+        }
+        if (resolved.hitBounds) {
+          hitBounds = true;
+        }
+      }
+    }
+
+    player.setPosition(curX, curY);
+    resolveState(ctx)?.setSystemSlice?.('player', player.getSnapshot());
+
+    const actualDx = curX - startPos.x;
+    const actualDy = curY - startPos.y;
+    const actualDistance = Math.hypot(actualDx, actualDy);
+
+    recoilCount += 1;
+    remainingRecoil = settings.recoilDurationSeconds;
+    lastRecoilDirection = direction;
+    lastRecoilDisplacement = Object.freeze({
+      dx: actualDx,
+      dy: actualDy,
+      distance: actualDistance
+    });
+
+    return Object.freeze({
+      spikeCount: currentSpikeCount,
+      spikeId: currentSpikeCount,
+      previousPosition: Object.freeze({ x: startPos.x, y: startPos.y }),
+      position: Object.freeze({ x: curX, y: curY }),
+      direction,
+      displacement: lastRecoilDisplacement,
+      collidedX,
+      collidedY,
+      hitBounds,
+      simulationTime
+    });
+  }
+
   function triggerSpike(ctx, events, chargeHeld) {
     instability = settings.criticalThreshold;
     spikeCount += 1;
@@ -249,6 +397,8 @@ export function createTorqueSystem({
       camera?.triggerShake?.(settings.cameraShakeIntensity, settings.cameraShakeDuration);
     }
 
+    const recoilPayload = applyRecoil(ctx, spikeCount);
+
     events?.emit('torque:spikeTriggered', {
       instability,
       spikeCount,
@@ -258,6 +408,10 @@ export function createTorqueSystem({
       chargingLocked: true,
       simulationTime
     });
+
+    if (recoilPayload) {
+      events?.emit('torque:recoilApplied', recoilPayload);
+    }
 
     if (remainingDisruption <= 0) {
       enterCooldown(ctx, events);
@@ -278,6 +432,9 @@ export function createTorqueSystem({
       torqueState = TORQUE_STATES.NORMAL;
       remainingDisruption = 0;
       remainingCooldown = 0;
+      remainingRecoil = 0;
+      lastRecoilDirection = null;
+      lastRecoilDisplacement = null;
       warningActive = false;
       releasePending = false;
       flywheel?.setChargingLocked?.(false, ctxOverride);
@@ -303,6 +460,9 @@ export function createTorqueSystem({
 
     const events = resolveEvents(ctx);
     simulationTime += dt;
+    if (remainingRecoil > 0) {
+      remainingRecoil = Math.max(0, remainingRecoil - dt);
+    }
 
     const flywheelSnap = flywheel?.getSnapshot?.() ?? null;
     const chargeAction = flywheelSnap?.action ?? FLYWHEEL_CONFIG.action;
@@ -393,12 +553,26 @@ export function createTorqueSystem({
     syncSlice(ctx);
   }
 
+  function setWorldGeometry({ obstacles: nextObstacles, bounds: nextBounds } = {}) {
+    if (nextObstacles !== undefined) {
+      activeObstacles = [...nextObstacles];
+    }
+    if (nextBounds !== undefined) {
+      activeBounds = nextBounds ? { ...nextBounds } : null;
+    }
+  }
+
   function reset(ctxOverride = lastContext) {
     torqueState = TORQUE_STATES.NORMAL;
     instability = settings.minInstability;
     spikeCount = 0;
     remainingDisruption = 0;
     remainingCooldown = 0;
+    remainingRecoil = 0;
+    recoilCount = 0;
+    lastRecoilSpike = 0;
+    lastRecoilDirection = null;
+    lastRecoilDisplacement = null;
     warningActive = false;
     releasePending = false;
     simulationTime = 0;
@@ -428,6 +602,7 @@ export function createTorqueSystem({
     destroy,
     isEnabled: () => enabled,
     setEnabled,
+    setWorldGeometry,
     isChargingLocked,
     getInstability: () => instability,
     getSpikeCount: () => spikeCount,

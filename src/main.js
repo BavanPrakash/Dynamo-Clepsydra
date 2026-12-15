@@ -20,6 +20,7 @@ import {
   createPuzzleSystem,
   createShadowSystem,
   createSiphonSystem,
+  createTorqueSystem,
   createWaterVesselSystem
 } from './systems/index.js';
 import {
@@ -246,6 +247,7 @@ export function createChamberResetHandler({
   gates = null,
   flywheel = null,
   energyManager = null,
+  torque = null,
   interaction = null,
   shadow = null,
   puzzle = null,
@@ -259,6 +261,7 @@ export function createChamberResetHandler({
     gates?.reset?.(ctx);
     flywheel?.reset?.(ctx);
     energyManager?.reset?.({ resetFlywheel: false }, ctx);
+    torque?.reset?.(ctx);
     interaction?.reset?.(ctx);
     shadow?.reset?.(ctx);
     puzzle?.reset?.(ctx);
@@ -296,6 +299,7 @@ export function bootstrapGame({
   includeWaterVessels = true,
   includeSiphons = true,
   includeGates = true,
+  includeTorque = true,
   includeShadow = true,
   includePuzzle = true,
   worldLayerOptions = {},
@@ -307,6 +311,7 @@ export function bootstrapGame({
   waterVesselLayerOptions = {},
   siphonLayerOptions = {},
   gateLayerOptions = {},
+  torqueOptions = {},
   shadowOptions = {},
   shadowLayerOptions = {},
   puzzleOptions = {},
@@ -388,6 +393,21 @@ export function bootstrapGame({
           events
         })
       : null;
+  const torqueSystem =
+    flywheel && includeTorque
+      ? createTorqueSystem({
+          flywheel,
+          energyManager,
+          player,
+          obstacles: GAME_CONFIG.world.obstacles,
+          bounds: GAME_CONFIG.world.bounds,
+          collision: GAME_CONFIG.collision,
+          camera,
+          config: GAME_CONFIG.torque,
+          events,
+          ...torqueOptions
+        })
+      : null;
   const shadowSystem =
     includePlayer && includeShadow
       ? createShadowSystem({
@@ -409,6 +429,7 @@ export function bootstrapGame({
           waterVessels,
           siphons: siphonSystem,
           gates: gateSystem,
+          torque: torqueSystem,
           shadow: shadowSystem
         },
         config: GAME_CONFIG.puzzle,
@@ -556,6 +577,9 @@ export function bootstrapGame({
   if (siphonSystem && !systems.some((system) => system?.name === 'siphons')) {
     engineSystems.push(siphonSystem);
   }
+  if (torqueSystem && !systems.some((system) => system?.name === 'torque')) {
+    engineSystems.push(torqueSystem);
+  }
   if (shadowSystem && !systems.some((system) => system?.name === 'shadow')) {
     engineSystems.push(shadowSystem);
   }
@@ -585,6 +609,7 @@ export function bootstrapGame({
     gates: gateSystem,
     flywheel,
     energyManager,
+    torque: torqueSystem,
     interaction,
     shadow: shadowSystem,
     puzzle: puzzleSystem,
@@ -639,10 +664,12 @@ export function bootstrapGame({
     waterVessels,
     siphons: siphonSystem,
     gates: gateSystem,
+    torque: torqueSystem,
     shadow: shadowSystem,
     puzzle: puzzleSystem,
     restart: game.restart,
-    destroy
+    destroy,
+    getSystemOrder: () => Object.freeze(engineSystems.map((system) => system.name))
   });
 }
 
