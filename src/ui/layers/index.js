@@ -17,6 +17,11 @@ import { createSiphonLayer } from './siphons.js';
 import { createGateLayer } from './gates.js';
 import { createObjectiveHudLayer } from './objectives.js';
 import {
+  createTorqueEffectsLayer,
+  createTorqueHudLayer,
+  getTorqueHudLayout
+} from './torque.js';
+import {
   PAUSE_BUTTON_IDS,
   PAUSE_CONTROL_HINTS,
   createPauseMenuController,
@@ -51,6 +56,9 @@ export {
   createSiphonLayer,
   createGateLayer,
   createObjectiveHudLayer,
+  createTorqueEffectsLayer,
+  createTorqueHudLayer,
+  getTorqueHudLayout,
   PAUSE_BUTTON_IDS,
   PAUSE_CONTROL_HINTS,
   createPauseMenuController,

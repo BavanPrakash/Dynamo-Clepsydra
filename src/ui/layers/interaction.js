@@ -1,4 +1,5 @@
 import { INTERACTION_CONFIG, PUZZLE_CONFIG } from '../../core/config.js';
+import { getTorqueHudLayout } from './torque.js';
 import {
   drawIndustrialPanel,
   drawRoundedRectPath,
@@ -14,7 +15,7 @@ function rectsOverlap(x, y, width, height, rect) {
   return x < rect.right && x + width > rect.left && y < rect.bottom && y + height > rect.top;
 }
 
-function collectHudKeepouts(state, config, canvasW) {
+function collectHudKeepouts(state, config, canvasW, canvasH) {
   const keepouts = [];
   const gap = 8;
 
@@ -24,6 +25,16 @@ function collectHudKeepouts(state, config, canvasW) {
       top: Math.max(0, 14 - gap),
       right: 22 + 252 + gap,
       bottom: 14 + 56 + gap
+    });
+  }
+
+  if (state?.systems?.torque?.enabled) {
+    const torqueRect = getTorqueHudLayout(config, { canvasWidth: canvasW, canvasHeight: canvasH });
+    keepouts.push({
+      left: Math.max(0, torqueRect.x - gap),
+      top: Math.max(0, torqueRect.y - gap),
+      right: torqueRect.x + torqueRect.width + gap,
+      bottom: Math.min(canvasH, torqueRect.y + torqueRect.height + gap)
     });
   }
 
@@ -249,7 +260,7 @@ export function createInteractionPromptLayer(options = {}) {
     );
     const cardHeight = 44;
 
-    const keepouts = collectHudKeepouts(state, config, canvasW);
+    const keepouts = collectHudKeepouts(state, config, canvasW, canvasH);
     const { x: cardX, y: cardY } = resolvePromptPosition(
       screenPos,
       cardWidth,

@@ -39,6 +39,8 @@ import {
   createRenderPipeline,
   createSiphonLayer,
   createTerminalOverlayController,
+  createTorqueEffectsLayer,
+  createTorqueHudLayer,
   createVictoryOverlayLayer,
   createWaterVesselLayer,
   registerIndustrialWorldLayers
@@ -312,6 +314,8 @@ export function bootstrapGame({
   siphonLayerOptions = {},
   gateLayerOptions = {},
   torqueOptions = {},
+  torqueEffectsLayerOptions = {},
+  torqueHudOptions = {},
   shadowOptions = {},
   shadowLayerOptions = {},
   puzzleOptions = {},
@@ -470,6 +474,17 @@ export function bootstrapGame({
     });
   }
 
+  const torqueEffectsLayer =
+    torqueSystem && !pipeline.hasLayer('world-torque-effects')
+      ? createTorqueEffectsLayer(torqueEffectsLayerOptions)
+      : null;
+  if (torqueEffectsLayer) {
+    pipeline.register('atmosphere', torqueEffectsLayer, {
+      id: 'world-torque-effects',
+      order: 10
+    });
+  }
+
   if (shadowSystem && !pipeline.hasLayer('world-shadow')) {
     pipeline.register('entities', createShadowLayer(shadowLayerOptions), {
       id: 'world-shadow',
@@ -495,6 +510,17 @@ export function bootstrapGame({
     pipeline.register('ui', createObjectiveHudLayer(objectiveHudOptions), {
       id: 'ui-objective-hud',
       order: 15
+    });
+  }
+
+  const torqueHudLayer =
+    torqueSystem && !pipeline.hasLayer('ui-torque-hud')
+      ? createTorqueHudLayer(torqueHudOptions)
+      : null;
+  if (torqueHudLayer) {
+    pipeline.register('ui', torqueHudLayer, {
+      id: 'ui-torque-hud',
+      order: 18
     });
   }
 
@@ -600,6 +626,9 @@ export function bootstrapGame({
   if (terminalOverlays) {
     controllerResetList.push(terminalOverlays);
   }
+  if (torqueEffectsLayer) {
+    controllerResetList.push({ reset: () => torqueEffectsLayer.reset() });
+  }
 
   const onRestart = createChamberResetHandler({
     movement: movementSystem,
@@ -641,6 +670,8 @@ export function bootstrapGame({
   const destroy = () => {
     win.removeEventListener?.('resize', onResize);
     unbindInput();
+    torqueEffectsLayer?.destroy?.();
+    torqueHudLayer?.destroy?.();
     game.destroy();
   };
 
