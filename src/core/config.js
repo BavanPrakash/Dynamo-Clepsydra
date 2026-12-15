@@ -1,6 +1,6 @@
 /**
- * Core foundational project metadata, loop timing defaults, and declarative
- * input bindings. Gameplay mechanics and level data are excluded.
+ * Core foundational project metadata, loop timing defaults, display bounds,
+ * and declarative input bindings. Gameplay mechanics and level data are excluded.
  */
 export const INPUT_BINDINGS = Object.freeze({
   moveUp: Object.freeze(['KeyW', 'ArrowUp']),
@@ -20,6 +20,7 @@ export const GAME_CONFIG = Object.freeze({
   canvasId: 'game-canvas',
   canvasWidth: 960,
   canvasHeight: 540,
+  maxDevicePixelRatio: 2,
   totalLevels: 5,
   shadowDelaySeconds: 3,
   fixedStepSeconds: 1 / 60,
