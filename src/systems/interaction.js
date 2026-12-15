@@ -88,6 +88,60 @@ export function createInteractionSystem({
     return true;
   }
 
+  function clear(ctxOverride = lastContext) {
+    if (ctxOverride) {
+      lastContext = ctxOverride;
+    }
+    const ids = orderedItems.map((item) => item.getId());
+    for (let i = 0; i < ids.length; i += 1) {
+      remove(ids[i]);
+    }
+    activeTarget = null;
+    activeDistance = null;
+    cooldownRemaining = 0;
+    isInteracting = false;
+    feedback = {
+      status: 'idle',
+      reason: null,
+      targetId: null,
+      x: 0,
+      y: 0,
+      message: '',
+      timer: 0,
+      duration: feedbackDuration
+    };
+    syncSlice(lastContext);
+    return ids.length;
+  }
+
+  function loadMany(entries = [], optionsOrCtx = lastContext) {
+    if (!Array.isArray(entries)) {
+      throw new TypeError('loadMany requires an array of interactable entries.');
+    }
+
+    const useOptions =
+      optionsOrCtx &&
+      typeof optionsOrCtx === 'object' &&
+      ('replace' in optionsOrCtx || 'ctx' in optionsOrCtx);
+    const replace = useOptions ? Boolean(optionsOrCtx.replace) : false;
+    const ctxOverride = useOptions ? (optionsOrCtx.ctx ?? lastContext) : optionsOrCtx;
+
+    if (ctxOverride) {
+      lastContext = ctxOverride;
+    }
+    if (replace) {
+      clear(lastContext);
+    }
+
+    const registered = [];
+    for (let i = 0; i < entries.length; i += 1) {
+      registered.push(register(entries[i]));
+    }
+    selectActiveTarget(lastContext);
+    syncSlice(lastContext);
+    return Object.freeze(registered);
+  }
+
   function get(id) {
     return itemsById.get(id) ?? null;
   }
@@ -365,6 +419,8 @@ export function createInteractionSystem({
     destroy,
     register,
     remove,
+    clear,
+    loadMany,
     get,
     has,
     list,

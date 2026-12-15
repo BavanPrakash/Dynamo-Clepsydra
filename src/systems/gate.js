@@ -228,6 +228,41 @@ export function createGateSystem({
     return true;
   }
 
+  function clear(ctxOverride = lastContext) {
+    cooldownRemaining = 0;
+    hoveredGateId = null;
+    const ids = orderedGates.map((gate) => gate.getId());
+    for (let i = 0; i < ids.length; i += 1) {
+      remove(ids[i], ctxOverride);
+    }
+    syncSlice(ctxOverride);
+    return ids.length;
+  }
+
+  function loadMany(entries = [], optionsOrCtx = lastContext) {
+    if (!Array.isArray(entries)) {
+      throw new TypeError('loadMany requires an array of gate entries.');
+    }
+
+    const useOptions =
+      optionsOrCtx &&
+      typeof optionsOrCtx === 'object' &&
+      ('replace' in optionsOrCtx || 'ctx' in optionsOrCtx);
+    const replace = useOptions ? Boolean(optionsOrCtx.replace) : false;
+    const ctxOverride = useOptions ? (optionsOrCtx.ctx ?? lastContext) : optionsOrCtx;
+
+    if (replace) {
+      clear(ctxOverride);
+    }
+
+    const registered = [];
+    for (let i = 0; i < entries.length; i += 1) {
+      registered.push(register(entries[i], ctxOverride));
+    }
+    syncSlice(ctxOverride);
+    return Object.freeze(registered);
+  }
+
   function get(id) {
     return gatesById.get(id) ?? null;
   }
@@ -490,6 +525,8 @@ export function createGateSystem({
     destroy,
     register,
     remove,
+    clear,
+    loadMany,
     get,
     has,
     list,
