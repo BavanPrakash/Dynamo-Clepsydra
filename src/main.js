@@ -805,8 +805,9 @@ export function bootstrapGame({
     puzzle
   };
 
+  const hasCustomLevel1 = Array.isArray(levels) && levels.some((entry) => entry?.number === 1);
   const registeredLevelList = Array.isArray(levels)
-    ? levels.some((entry) => entry?.number === 1)
+    ? hasCustomLevel1
       ? levels
       : [defaultBootstrapLevel, ...levels]
     : [defaultBootstrapLevel];
@@ -834,6 +835,14 @@ export function bootstrapGame({
     setWorldLayout,
     resetControllers
   });
+
+  if (hasCustomLevel1) {
+    levelLoader.loadLevel(1, {
+      enforceProgression: false,
+      start: false,
+      startLoop: false
+    });
+  }
 
   const onResize = () => {
     const previousDpr = renderer.getDevicePixelRatio();

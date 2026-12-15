@@ -559,3 +559,133 @@ test('LevelLoader rolls back cleanly to previous active level when mid-load regi
   assert.equal(puzzle.getSnapshot().id, DEFAULT_DEMO_PUZZLE.id);
   assert.equal(activeLayout.id, DEFAULT_WORLD_LAYOUT.id);
 });
+
+test('bootstrapGame applies custom Level 1 before game init/start without duplicate loops or unlocking progression', () => {
+  const { fakeDoc, fakeWin } = createFakeDomEnv();
+  const storage = createMemoryStorage();
+  let rafCount = 0;
+  fakeWin.requestAnimationFrame = () => {
+    rafCount += 1;
+    return rafCount;
+  };
+
+  const customLevel1 = {
+    number: 1,
+    id: 'custom-level-1-reservoir',
+    name: 'Custom Synchronized Reservoir',
+    worldLayout: {
+      id: 'custom-l1-layout',
+      worldBounds: { minX: 0, minY: 0, maxX: 1120, maxY: 640 },
+      structures: {
+        platforms: [{ x: 240, y: 200, width: 100, height: 100 }],
+        pillars: [{ id: 'c1-pillar', x: 560, y: 320, size: 32 }]
+      }
+    },
+    player: { spawnX: 160, spawnY: 380, facingX: 1, facingY: 0 },
+    flywheel: { initialEnergy: 42 },
+    torque: { enabled: true, warningThreshold: 60, epicenterX: 560, epicenterY: 320 },
+    shadow: { enabled: false, worldBounds: { minX: 60, minY: 50, maxX: 1060, maxY: 590 } },
+    vessels: [
+      { id: 'c1-west', x: 280, y: 180, currentLevel: 70, targetLevel: 50, enabled: true },
+      { id: 'c1-east', x: 760, y: 180, currentLevel: 30, targetLevel: 50, enabled: true }
+    ],
+    siphons: [
+      { id: 'c1-siphon', sourceId: 'c1-west', destinationId: 'c1-east', flowRate: 10, enabled: true }
+    ],
+    gates: [
+      { id: 'c1-gate', x: 520, y: 180, siphonIds: ['c1-siphon'], open: false, enabled: true }
+    ],
+    interactables: [
+      {
+        id: 'c1-beacon',
+        type: 'machinery',
+        x: 900,
+        y: 320,
+        range: 64,
+        name: 'Custom Beacon',
+        prompt: 'Inspect Beacon',
+        onInteract: () => ({ success: true, message: 'Beacon Ready' })
+      }
+    ],
+    puzzle: {
+      id: 'custom-l1-puzzle',
+      name: 'Custom L1 Objective',
+      objectives: [
+        {
+          id: 'c1-open-gate',
+          title: 'Open Custom Gate',
+          conditions: [{ type: 'gateState', gateId: 'c1-gate', open: true }]
+        }
+      ]
+    }
+  };
+
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = fakeWin.requestAnimationFrame;
+  globalThis.cancelAnimationFrame = () => {};
+
+  try {
+    const instance = bootstrapGame({
+      doc: fakeDoc,
+      win: fakeWin,
+      levels: [customLevel1, makeLevel2Definition()],
+      progressionOptions: { storage }
+    });
+
+    // Live world & systems reflect custom Level 1 immediately on startup
+    assert.equal(instance.game.getState().mode, GAME_MODES.RUNNING);
+    assert.equal(instance.game.isLoopRunning(), true);
+    assert.equal(rafCount, 1);
+    assert.equal(instance.levelLoader.getCurrentLevel().id, 'custom-level-1-reservoir');
+    assert.equal(instance.worldLayers.getLayout().id, 'custom-l1-layout');
+    assert.equal(instance.renderer.getOrCreateSurface('world:floor', 1120, 640).width, 1120);
+
+    assert.deepEqual(instance.player.getSpawn(), { x: 160, y: 380, facingX: 1, facingY: 0 });
+    assert.deepEqual(instance.player.getPosition(), { x: 160, y: 380 });
+    assert.deepEqual(instance.player.getFacing(), { x: 1, y: 0 });
+    assert.deepEqual(instance.cameraSystem.getWorldBounds(), { minX: 0, minY: 0, maxX: 1120, maxY: 640 });
+
+    assert.equal(instance.flywheel.getInitialEnergy(), 42);
+    assert.equal(instance.flywheel.getEnergy(), 42);
+    assert.equal(instance.torque.isEnabled(), true);
+    assert.equal(instance.torque.getConfig().warningThreshold, 60);
+    assert.equal(instance.shadow.isEnabled(), false);
+    assert.deepEqual(instance.shadow.getWorldBounds(), { minX: 60, minY: 50, maxX: 1060, maxY: 590 });
+
+    assert.equal(instance.waterVessels.has('c1-west'), true);
+    assert.equal(instance.waterVessels.has('c1-east'), true);
+    assert.equal(instance.waterVessels.has('demo-vessel-west'), false);
+    assert.equal(instance.siphons.has('c1-siphon'), true);
+    assert.equal(instance.siphons.has('demo-siphon-east-west'), false);
+    assert.equal(instance.gates.has('c1-gate'), true);
+    assert.equal(instance.gates.has('demo-gate-upper'), false);
+    assert.equal(instance.interaction.has('c1-beacon'), true);
+    assert.equal(instance.interaction.has('chamber-turbine-core'), false);
+    assert.equal(instance.puzzle.getSnapshot().id, 'custom-l1-puzzle');
+    assert.equal(instance.puzzle.isCompleted(), false);
+
+    // Campaign progression remains strictly at initial unlocked=1, completed=[]
+    assert.equal(instance.progression.getSnapshot().currentLevel, 1);
+    assert.equal(instance.progression.getSnapshot().unlockedLevel, 1);
+    assert.deepEqual(instance.progression.getSnapshot().completedLevels, []);
+
+    // Verify no duplicate EventBus listeners from startup sync
+    assert.equal(instance.events.listenerCount('puzzle:completed'), 1); // progression
+    assert.equal(instance.events.listenerCount('siphon:reset'), 2); // gates + puzzle
+    assert.equal(instance.events.listenerCount('flywheel:reset'), 3); // energyManager + torque + puzzle
+
+    instance.destroy();
+  } finally {
+    if (prevRaf === undefined) {
+      delete globalThis.requestAnimationFrame;
+    } else {
+      globalThis.requestAnimationFrame = prevRaf;
+    }
+    if (prevCancelRaf === undefined) {
+      delete globalThis.cancelAnimationFrame;
+    } else {
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  }
+});
