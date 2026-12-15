@@ -14,6 +14,7 @@ import { createFlywheelHudLayer } from './flywheel.js';
 import { createWaterVesselLayer } from './waterVessels.js';
 import { createSiphonLayer } from './siphons.js';
 import { createGateLayer } from './gates.js';
+import { createObjectiveHudLayer } from './objectives.js';
 
 export {
   createBackgroundLayer,
@@ -29,7 +30,8 @@ export {
   createFlywheelHudLayer,
   createWaterVesselLayer,
   createSiphonLayer,
-  createGateLayer
+  createGateLayer,
+  createObjectiveHudLayer
 };
 
 /**

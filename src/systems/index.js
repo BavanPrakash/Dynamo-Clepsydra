@@ -16,3 +16,9 @@ export { createEnergyManager } from './energyManager.js';
 export { createWaterVesselSystem } from './waterVessel.js';
 export { createSiphonSystem } from './siphon.js';
 export { createGateSystem } from './gate.js';
+export {
+  PUZZLE_STATUS,
+  OBJECTIVE_STATUS,
+  DEFAULT_CONDITION_EVALUATORS,
+  createPuzzleSystem
+} from './puzzle.js';

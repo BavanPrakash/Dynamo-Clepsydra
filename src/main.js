@@ -17,6 +17,7 @@ import {
   createGateSystem,
   createInteractionSystem,
   createMovementSystem,
+  createPuzzleSystem,
   createSiphonSystem,
   createWaterVesselSystem
 } from './systems/index.js';
@@ -27,6 +28,7 @@ import {
   createGateLayer,
   createInteractionHighlightLayer,
   createInteractionPromptLayer,
+  createObjectiveHudLayer,
   createPlayerLayer,
   createRenderPipeline,
   createSiphonLayer,
@@ -167,6 +169,40 @@ const DEFAULT_DEMO_GATES = Object.freeze([
   })
 ]);
 
+const DEFAULT_DEMO_PUZZLE = Object.freeze({
+  id: 'demo-chamber-puzzle',
+  name: 'Chamber Calibration',
+  description: 'Charge the flywheel, equalize the upper basins, and inspect the turbine.',
+  objectives: Object.freeze([
+    Object.freeze({
+      id: 'charge-flywheel',
+      title: 'Charge Flywheel (25%)',
+      sticky: true,
+      required: true,
+      conditions: Object.freeze([Object.freeze({ type: 'flywheelEnergy', minEnergy: 25 })])
+    }),
+    Object.freeze({
+      id: 'equalize-upper-basin',
+      title: 'Equalize Upper Basins',
+      sticky: false,
+      required: true,
+      conditions: Object.freeze([
+        Object.freeze({ type: 'vesselLevel', vesselId: 'demo-vessel-west', minLevel: 48 })
+      ])
+    }),
+    Object.freeze({
+      id: 'inspect-turbine',
+      title: 'Inspect Turbine Core',
+      sticky: true,
+      required: true,
+      dependsOn: Object.freeze(['charge-flywheel', 'equalize-upper-basin']),
+      conditions: Object.freeze([
+        Object.freeze({ type: 'interactionTriggered', interactableId: 'chamber-turbine-core' })
+      ])
+    })
+  ])
+});
+
 /**
  * Verifies the presence of the target HTML5 Canvas element when running
  * in a browser context.
@@ -205,6 +241,7 @@ export function bootstrapGame({
   vessels = DEFAULT_DEMO_VESSELS,
   siphons = DEFAULT_DEMO_SIPHONS,
   gates = DEFAULT_DEMO_GATES,
+  puzzle = DEFAULT_DEMO_PUZZLE,
   includeWorldLayers = true,
   includePlayer = true,
   includeInteraction = true,
@@ -213,6 +250,7 @@ export function bootstrapGame({
   includeWaterVessels = true,
   includeSiphons = true,
   includeGates = true,
+  includePuzzle = true,
   worldLayerOptions = {},
   playerLayerOptions = {},
   interactionLayerOptions = {},
@@ -221,7 +259,9 @@ export function bootstrapGame({
   energyManagerOptions = {},
   waterVesselLayerOptions = {},
   siphonLayerOptions = {},
-  gateLayerOptions = {}
+  gateLayerOptions = {},
+  puzzleOptions = {},
+  objectiveHudOptions = {}
 } = {}) {
   if (!doc || !win) {
     return null;
@@ -294,6 +334,23 @@ export function bootstrapGame({
           events
         })
       : null;
+  const puzzleSystem = includePuzzle
+    ? createPuzzleSystem({
+        puzzle,
+        systems: {
+          player,
+          interaction,
+          flywheel,
+          energyManager,
+          waterVessels,
+          siphons: siphonSystem,
+          gates: gateSystem
+        },
+        config: GAME_CONFIG.puzzle,
+        events,
+        ...puzzleOptions
+      })
+    : null;
 
   if (includeWorldLayers) {
     registerIndustrialWorldLayers(pipeline, worldLayerOptions);
@@ -341,6 +398,13 @@ export function bootstrapGame({
     });
   }
 
+  if (puzzleSystem && !pipeline.hasLayer('ui-objective-hud')) {
+    pipeline.register('ui', createObjectiveHudLayer(objectiveHudOptions), {
+      id: 'ui-objective-hud',
+      order: 15
+    });
+  }
+
   if (interaction && !pipeline.hasLayer('ui-interaction-prompt')) {
     pipeline.register('ui', createInteractionPromptLayer(interactionLayerOptions), {
       id: 'ui-interaction-prompt',
@@ -385,6 +449,9 @@ export function bootstrapGame({
   }
   if (siphonSystem && !systems.some((system) => system?.name === 'siphons')) {
     engineSystems.push(siphonSystem);
+  }
+  if (puzzleSystem && !systems.some((system) => system?.name === 'puzzle')) {
+    engineSystems.push(puzzleSystem);
   }
   if (!systems.some((system) => system?.name === 'camera')) {
     engineSystems.push(
@@ -440,6 +507,7 @@ export function bootstrapGame({
     waterVessels,
     siphons: siphonSystem,
     gates: gateSystem,
+    puzzle: puzzleSystem,
     destroy
   });
 }

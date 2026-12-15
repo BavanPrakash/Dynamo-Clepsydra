@@ -120,6 +120,16 @@ export const GATE_CONFIG = Object.freeze({
   animationSpeed: 10
 });
 
+export const PUZZLE_CONFIG = Object.freeze({
+  lockOnComplete: true,
+  defaultConditionMode: 'all',
+  defaultSticky: false,
+  defaultRequired: true,
+  hudWidth: 268,
+  hudMarginRight: 22,
+  hudTop: 14
+});
+
 export const GAME_CONFIG = Object.freeze({
   id: 'dynamo-clepsydra',
   title: 'Dynamo Clepsydra',
@@ -143,5 +153,6 @@ export const GAME_CONFIG = Object.freeze({
   energy: ENERGY_CONFIG,
   waterVessel: WATER_VESSEL_CONFIG,
   siphon: SIPHON_CONFIG,
-  gate: GATE_CONFIG
+  gate: GATE_CONFIG,
+  puzzle: PUZZLE_CONFIG
 });
