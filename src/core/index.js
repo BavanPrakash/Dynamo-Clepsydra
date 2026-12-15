@@ -17,6 +17,11 @@ export {
   AUDIO_CONFIG
 } from './config.js';
 export { createAudioManager, bindBrowserAudioUnlock } from './audio.js';
+export {
+  PROGRESSION_STORAGE_VERSION,
+  DEFAULT_PROGRESSION_STORAGE_KEY,
+  createProgressionStorage
+} from './progressionStorage.js';
 export { createEventBus } from './events.js';
 export { GAME_MODES, createGameState } from './state.js';
 export { normalizeCanvasPoint, createInputController, bindBrowserInput } from './input.js';

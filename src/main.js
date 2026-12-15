@@ -7,7 +7,8 @@ import {
   createEventBus,
   createGame,
   createGameState,
-  createInputController
+  createInputController,
+  createProgressionStorage
 } from './core/index.js';
 import { ENTITIES_LAYER, createPlayer } from './entities/index.js';
 import { LEVELS_LAYER } from './levels/index.js';
@@ -19,6 +20,7 @@ import {
   createGateSystem,
   createInteractionSystem,
   createMovementSystem,
+  createProgressionSystem,
   createPuzzleSystem,
   createShadowSystem,
   createSiphonSystem,
@@ -309,6 +311,7 @@ export function bootstrapGame({
   includeAudio = true,
   includeShadow = true,
   includePuzzle = true,
+  includeProgression = true,
   worldLayerOptions = {},
   playerLayerOptions = {},
   interactionLayerOptions = {},
@@ -326,6 +329,7 @@ export function bootstrapGame({
   shadowOptions = {},
   shadowLayerOptions = {},
   puzzleOptions = {},
+  progressionOptions = {},
   objectiveHudOptions = {},
   includePauseOverlay = true,
   pauseOverlayOptions = {},
@@ -461,6 +465,27 @@ export function bootstrapGame({
         config: GAME_CONFIG.puzzle,
         events,
         ...puzzleOptions
+      })
+    : null;
+  const {
+    storage: progressionBackend,
+    storageAdapter: providedProgressionAdapter,
+    ...restProgressionOptions
+  } = progressionOptions;
+  const progressionStorage = includeProgression
+    ? providedProgressionAdapter ??
+      createProgressionStorage({
+        totalLevels: GAME_CONFIG.totalLevels,
+        ...(progressionBackend !== undefined ? { storage: progressionBackend } : {})
+      })
+    : null;
+  const progressionSystem = includeProgression
+    ? createProgressionSystem({
+        state,
+        events,
+        storage: progressionStorage,
+        totalLevels: GAME_CONFIG.totalLevels,
+        ...restProgressionOptions
       })
     : null;
 
@@ -656,6 +681,9 @@ export function bootstrapGame({
   if (puzzleSystem && !systems.some((system) => system?.name === 'puzzle')) {
     engineSystems.push(puzzleSystem);
   }
+  if (progressionSystem && !systems.some((system) => system?.name === 'progression')) {
+    engineSystems.push(progressionSystem);
+  }
   if (cameraSystem) {
     engineSystems.push(cameraSystem);
   }
@@ -753,6 +781,8 @@ export function bootstrapGame({
     torqueAudio: torqueAudioController,
     shadow: shadowSystem,
     puzzle: puzzleSystem,
+    progression: progressionSystem,
+    progressionStorage,
     restart: game.restart,
     destroy,
     getSystemOrder: () => Object.freeze(engineSystems.map((system) => system.name))
