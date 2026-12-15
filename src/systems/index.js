@@ -20,9 +20,10 @@ export {
   PUZZLE_STATUS,
   OBJECTIVE_STATUS,
   DEFAULT_CONDITION_EVALUATORS,
+  normalizePuzzleDefinition,
   createPuzzleSystem
 } from './puzzle.js';
 export { createShadowSystem } from './shadow.js';
-export { TORQUE_STATES, createTorqueSystem } from './torque.js';
+export { TORQUE_STATES, validateTorqueConfig, createTorqueSystem } from './torque.js';
 export { createTorqueAudioController } from './torqueAudio.js';
 export { createProgressionSystem } from './progression.js';

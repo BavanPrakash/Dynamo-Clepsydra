@@ -399,7 +399,11 @@ function normalizeCondition(condition, evaluators) {
   return Object.freeze({ ...condition });
 }
 
-function normalizePuzzleDefinition(def, evaluators, config) {
+export function normalizePuzzleDefinition(
+  def,
+  evaluators = DEFAULT_CONDITION_EVALUATORS,
+  config = PUZZLE_CONFIG
+) {
   if (!def || typeof def !== 'object') {
     throw new TypeError('Puzzle definition must be an object.');
   }

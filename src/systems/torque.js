@@ -16,6 +16,10 @@ function assertFiniteNumber(value, label) {
   }
 }
 
+export function validateTorqueConfig(rawConfig) {
+  return validateConfig(rawConfig);
+}
+
 function validateConfig(rawConfig) {
   const cfg = rawConfig ?? TORQUE_CONFIG;
   if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
