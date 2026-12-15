@@ -130,6 +130,18 @@ export const PUZZLE_CONFIG = Object.freeze({
   hudTop: 14
 });
 
+export const SHADOW_CONFIG = Object.freeze({
+  enabled: true,
+  delaySeconds: 3,
+  warningRadius: 112,
+  catchRadius: 20,
+  trailWindowSeconds: 0.75,
+  startupDepartureDistance: 32,
+  maxHistorySeconds: 5,
+  width: PLAYER_CONFIG.width,
+  height: PLAYER_CONFIG.height
+});
+
 export const GAME_CONFIG = Object.freeze({
   id: 'dynamo-clepsydra',
   title: 'Dynamo Clepsydra',
@@ -139,7 +151,7 @@ export const GAME_CONFIG = Object.freeze({
   canvasHeight: 540,
   maxDevicePixelRatio: 2,
   totalLevels: 5,
-  shadowDelaySeconds: 3,
+  shadowDelaySeconds: SHADOW_CONFIG.delaySeconds,
   fixedStepSeconds: 1 / 60,
   maxDeltaSeconds: 0.05,
   initialMode: 'boot',
@@ -154,5 +166,6 @@ export const GAME_CONFIG = Object.freeze({
   waterVessel: WATER_VESSEL_CONFIG,
   siphon: SIPHON_CONFIG,
   gate: GATE_CONFIG,
-  puzzle: PUZZLE_CONFIG
+  puzzle: PUZZLE_CONFIG,
+  shadow: SHADOW_CONFIG
 });

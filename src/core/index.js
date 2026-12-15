@@ -11,7 +11,8 @@ export {
   WATER_VESSEL_CONFIG,
   SIPHON_CONFIG,
   GATE_CONFIG,
-  PUZZLE_CONFIG
+  PUZZLE_CONFIG,
+  SHADOW_CONFIG
 } from './config.js';
 export { createEventBus } from './events.js';
 export { GAME_MODES, createGameState } from './state.js';

@@ -12,3 +12,4 @@ export { createInteractable } from './interactable.js';
 export { createWaterVessel } from './waterVessel.js';
 export { SIPHON_STATES, createSiphon } from './siphon.js';
 export { createGate } from './gate.js';
+export { createShadow } from './shadow.js';
