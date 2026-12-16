@@ -20,6 +20,7 @@ import {
   createFlywheelSystem,
   createGameplayAudioController,
   createGateSystem,
+  createHazardAudioController,
   createInteractionSystem,
   createMovementSystem,
   createProgressionSystem,
@@ -482,6 +483,16 @@ export function bootstrapGame({
           ...shadowOptions
         })
       : null;
+  const hazardAudioController = audioManager
+    ? createHazardAudioController({
+        audio: audioManager,
+        siphons: siphonSystem,
+        gates: gateSystem,
+        waterVessels,
+        shadow: shadowSystem,
+        events
+      })
+    : null;
   const puzzleSystem = includePuzzle
     ? createPuzzleSystem({
         puzzle,
@@ -771,6 +782,9 @@ export function bootstrapGame({
   if (shadowSystem && !systems.some((system) => system?.name === 'shadow')) {
     engineSystems.push(shadowSystem);
   }
+  if (hazardAudioController && !systems.some((system) => system?.name === 'hazardAudio')) {
+    engineSystems.push(hazardAudioController);
+  }
   if (puzzleSystem && !systems.some((system) => system?.name === 'puzzle')) {
     engineSystems.push(puzzleSystem);
   }
@@ -813,6 +827,9 @@ export function bootstrapGame({
   }
   if (gameplayAudioController) {
     controllerResetList.push(gameplayAudioController);
+  }
+  if (hazardAudioController) {
+    controllerResetList.push(hazardAudioController);
   }
 
   const onRestart = createChamberResetHandler({
@@ -1079,6 +1096,7 @@ export function bootstrapGame({
     audio: audioManager,
     audioLifecycle,
     gameplayAudio: gameplayAudioController,
+    hazardAudio: hazardAudioController,
     torqueAudio: torqueAudioController,
     shadow: shadowSystem,
     puzzle: puzzleSystem,
