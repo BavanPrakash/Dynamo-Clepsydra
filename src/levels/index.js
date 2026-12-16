@@ -8,4 +8,5 @@ export const LEVELS_LAYER = Object.freeze({
   registeredLevels: Object.freeze([])
 });
 
+export { LEVEL_1_SILENT_RESERVOIR } from './level1.js';
 export { createLevelLoader, normalizeLevelDefinition } from './levelLoader.js';
