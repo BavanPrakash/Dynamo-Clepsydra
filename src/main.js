@@ -11,7 +11,7 @@ import {
   createProgressionStorage
 } from './core/index.js';
 import { ENTITIES_LAYER, createPlayer } from './entities/index.js';
-import { LEVELS_LAYER, createLevelLoader } from './levels/index.js';
+import { CAMPAIGN_LEVELS, LEVELS_LAYER, createLevelLoader } from './levels/index.js';
 import {
   SYSTEMS_LAYER,
   createCameraFollowSystem,
@@ -38,6 +38,8 @@ import {
   createGateLayer,
   createInteractionHighlightLayer,
   createInteractionPromptLayer,
+  createMenuController,
+  createMenuOverlayLayer,
   createObjectiveHudLayer,
   createPauseMenuController,
   createPauseOverlayLayer,
@@ -339,6 +341,8 @@ export function bootstrapGame({
   includeTerminalOverlays = true,
   victoryOverlayOptions = {},
   failureOverlayOptions = {},
+  includeMenuOverlay = true,
+  menuOverlayOptions = {},
   startInMenu = false,
   onMenuInput = null
 } = {}) {
@@ -628,6 +632,21 @@ export function bootstrapGame({
     });
   }
 
+  const menuController = includeMenuOverlay
+    ? createMenuController({
+        progression: progressionSystem,
+        state,
+        events,
+        config: GAME_CONFIG
+      })
+    : null;
+  if (includeMenuOverlay && !pipeline.hasLayer('ui-menu-overlay')) {
+    pipeline.register('ui', createMenuOverlayLayer(menuOverlayOptions), {
+      id: 'ui-menu-overlay',
+      order: 60
+    });
+  }
+
   const renderer = createCanvasRenderer(canvas, {
     config: GAME_CONFIG,
     camera,
@@ -712,6 +731,9 @@ export function bootstrapGame({
   if (terminalOverlays) {
     controllerResetList.push(terminalOverlays);
   }
+  if (menuController) {
+    controllerResetList.push(menuController);
+  }
   if (torqueEffectsLayer) {
     controllerResetList.push({ reset: () => torqueEffectsLayer.reset() });
   }
@@ -751,7 +773,7 @@ export function bootstrapGame({
     systems: engineSystems,
     renderer,
     onRestart,
-    onMenuInput,
+    onMenuInput: onMenuInput ?? (menuController ? menuController.handleMenuInput : null),
     onPausedInput: pauseMenu ? pauseMenu.handlePausedInput : null,
     onTerminalInput: terminalOverlays ? terminalOverlays.handleTerminalInput : null
   });
@@ -847,6 +869,31 @@ export function bootstrapGame({
     });
   }
 
+  if (menuController) {
+    menuController.setLevels(levelLoader.getRegisteredLevels());
+    menuController.setLevelLoader(levelLoader);
+    menuController.syncSlice({ state, events });
+  }
+
+  const offMenuEnteredAudio = events.on('game:menuEntered', () => {
+    audioManager?.stopAll?.(0.02);
+    audioManager?.setPaused?.(true);
+    menuController?.syncSlice?.({ state, events });
+  });
+  const offGameStartedAudio = events.on('game:started', () => {
+    audioManager?.setPaused?.(false);
+    menuController?.syncSlice?.({ state, events });
+  });
+  const offMenuProgCompleted = events.on('progression:levelCompleted', () => {
+    menuController?.syncSlice?.({ state, events });
+  });
+  const offMenuProgUnlocked = events.on('progression:levelUnlocked', () => {
+    menuController?.syncSlice?.({ state, events });
+  });
+  const offMenuProgReset = events.on('progression:reset', () => {
+    menuController?.syncSlice?.({ state, events });
+  });
+
   const onResize = () => {
     const previousDpr = renderer.getDevicePixelRatio();
     const nextDpr = renderer.resize(win.devicePixelRatio ?? 1);
@@ -859,6 +906,11 @@ export function bootstrapGame({
 
   const destroy = () => {
     win.removeEventListener?.('resize', onResize);
+    offMenuEnteredAudio();
+    offGameStartedAudio();
+    offMenuProgCompleted();
+    offMenuProgUnlocked();
+    offMenuProgReset();
     unbindInput();
     unbindAudioUnlock();
     torqueEffectsLayer?.destroy?.();
@@ -905,16 +957,24 @@ export function bootstrapGame({
     puzzle: puzzleSystem,
     progression: progressionSystem,
     progressionStorage,
+    menu: menuController,
     restart: game.restart,
     destroy,
     getSystemOrder: () => Object.freeze(engineSystems.map((system) => system.name))
   });
 }
 
+export function startBrowserCampaign() {
+  return bootstrapGame({
+    levels: CAMPAIGN_LEVELS,
+    startInMenu: true
+  });
+}
+
 if (typeof document !== 'undefined' && typeof window !== 'undefined') {
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => bootstrapGame(), { once: true });
+    document.addEventListener('DOMContentLoaded', startBrowserCampaign, { once: true });
   } else {
-    bootstrapGame();
+    startBrowserCampaign();
   }
 }

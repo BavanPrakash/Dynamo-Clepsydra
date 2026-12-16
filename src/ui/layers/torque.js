@@ -1,4 +1,5 @@
 import { TORQUE_CONFIG } from '../../core/config.js';
+import { GAME_MODES } from '../../core/state.js';
 import { TORQUE_STATES } from '../../systems/torque.js';
 import { drawIndustrialPanel, drawRoundedRectPath, truncateTextToWidth } from './primitives.js';
 
@@ -233,7 +234,7 @@ export function createTorqueEffectsLayer(options = {}) {
   }
 
   function drawTorqueEffects({ ctx, state, config, palette, elapsedSeconds }) {
-    if (destroyed) {
+    if (destroyed || state?.mode === GAME_MODES.MENU) {
       return;
     }
 
@@ -276,7 +277,7 @@ export function createTorqueHudLayer(options = {}) {
   }
 
   function drawTorqueHud({ ctx, state, config, palette, elapsedSeconds }) {
-    if (destroyed) {
+    if (destroyed || state?.mode === GAME_MODES.MENU) {
       return;
     }
 

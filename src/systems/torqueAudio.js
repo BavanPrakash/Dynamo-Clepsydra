@@ -180,6 +180,17 @@ export function createTorqueAudioController({
     audio?.setPaused?.(false);
   }
 
+  function onGameMenuEntered() {
+    clearTorquePlaybackState();
+    audio?.stopAll?.(0.02);
+    audio?.setPaused?.(true);
+  }
+
+  function onGameStarted() {
+    audio?.setPaused?.(false);
+    audio?.syncState?.(lastContext?.state);
+  }
+
   function bindEventListeners(events) {
     if (unbindBusListeners) {
       unbindBusListeners();
@@ -197,7 +208,9 @@ export function createTorqueAudioController({
       events.on('torque:reset', onTorqueReset),
       events.on('torque:disabled', onTorqueReset),
       events.on('game:paused', onGamePaused),
-      events.on('game:resumed', onGameResumed)
+      events.on('game:resumed', onGameResumed),
+      events.on('game:menuEntered', onGameMenuEntered),
+      events.on('game:started', onGameStarted)
     ];
 
     unbindBusListeners = () => {

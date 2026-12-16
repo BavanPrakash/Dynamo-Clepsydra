@@ -1,4 +1,5 @@
 import { GAME_CONFIG } from '../../core/config.js';
+import { GAME_MODES } from '../../core/state.js';
 import { drawIndustrialPanel, truncateTextToWidth } from './primitives.js';
 
 export const TERMINAL_BUTTON_IDS = Object.freeze({
@@ -244,6 +245,10 @@ export function createVictoryOverlayLayer(options = {}) {
   const completionMessage = options.message ?? DEFAULT_VICTORY_MESSAGE;
 
   return function drawVictoryOverlay({ ctx, state, palette, config }) {
+    if (state?.mode === GAME_MODES.MENU) {
+      return;
+    }
+
     const puzzle = state?.systems?.puzzle;
     if (!puzzle || !puzzle.hasPuzzle || !puzzle.completed || puzzle.failed) {
       return;
@@ -309,6 +314,10 @@ export function createFailureOverlayLayer(options = {}) {
   const fallbackReason = options.fallbackReason ?? DEFAULT_FAILURE_REASON;
 
   return function drawFailureOverlay({ ctx, state, palette, config }) {
+    if (state?.mode === GAME_MODES.MENU) {
+      return;
+    }
+
     const puzzle = state?.systems?.puzzle;
     if (!puzzle || !puzzle.hasPuzzle || !puzzle.failed) {
       return;

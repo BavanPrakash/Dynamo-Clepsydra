@@ -40,6 +40,17 @@ import {
   hitTestTerminalOverlayButton,
   isPuzzleTerminalState
 } from './terminalOverlays.js';
+import {
+  MENU_BUTTON_IDS,
+  MENU_CONTROL_ENTRIES,
+  MENU_LEVEL_STATUS,
+  MENU_SCREENS,
+  createMenuController,
+  createMenuOverlayLayer,
+  getMenuOverlayLayout,
+  hitTestMenuOverlayButton,
+  levelButtonId
+} from './menuOverlay.js';
 
 export {
   createBackgroundLayer,
@@ -76,7 +87,16 @@ export {
   createVictoryOverlayLayer,
   getTerminalOverlayLayout,
   hitTestTerminalOverlayButton,
-  isPuzzleTerminalState
+  isPuzzleTerminalState,
+  MENU_BUTTON_IDS,
+  MENU_CONTROL_ENTRIES,
+  MENU_LEVEL_STATUS,
+  MENU_SCREENS,
+  createMenuController,
+  createMenuOverlayLayer,
+  getMenuOverlayLayout,
+  hitTestMenuOverlayButton,
+  levelButtonId
 };
 
 export const WORLD_SURFACE_CACHE_KEYS = Object.freeze([

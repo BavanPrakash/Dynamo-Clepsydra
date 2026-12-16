@@ -1,4 +1,5 @@
 import { FLYWHEEL_CONFIG } from '../../core/config.js';
+import { GAME_MODES } from '../../core/state.js';
 import { drawIndustrialPanel, drawRoundedRectPath } from './primitives.js';
 
 /**
@@ -25,6 +26,10 @@ export function createFlywheelHudLayer(options = {}) {
   }));
 
   return function drawFlywheelHud({ ctx, state, palette, elapsedSeconds }) {
+    if (state?.mode === GAME_MODES.MENU) {
+      return;
+    }
+
     const flywheel = state?.systems?.flywheel;
     if (!flywheel) {
       return;

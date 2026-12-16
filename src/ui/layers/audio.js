@@ -1,4 +1,5 @@
 import { GAME_CONFIG } from '../../core/config.js';
+import { GAME_MODES } from '../../core/state.js';
 import { drawIndustrialPanel } from './primitives.js';
 
 /**
@@ -36,7 +37,7 @@ export function createAudioHudLayer(options = {}) {
   }
 
   function drawAudioHud({ ctx, state, config, palette }) {
-    if (destroyed) {
+    if (destroyed || state?.mode === GAME_MODES.MENU) {
       return;
     }
 

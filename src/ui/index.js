@@ -51,6 +51,15 @@ export {
   getTerminalOverlayLayout,
   hitTestTerminalOverlayButton,
   isPuzzleTerminalState,
+  MENU_BUTTON_IDS,
+  MENU_CONTROL_ENTRIES,
+  MENU_LEVEL_STATUS,
+  MENU_SCREENS,
+  createMenuController,
+  createMenuOverlayLayer,
+  getMenuOverlayLayout,
+  hitTestMenuOverlayButton,
+  levelButtonId,
   registerIndustrialWorldLayers,
   WORLD_SURFACE_CACHE_KEYS
 } from './layers/index.js';

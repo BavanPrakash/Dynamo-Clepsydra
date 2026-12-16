@@ -1,4 +1,5 @@
 import { PUZZLE_CONFIG } from '../../core/config.js';
+import { GAME_MODES } from '../../core/state.js';
 import { drawIndustrialPanel, truncateTextToWidth } from './primitives.js';
 
 /**
@@ -7,6 +8,10 @@ import { drawIndustrialPanel, truncateTextToWidth } from './primitives.js';
  */
 export function createObjectiveHudLayer(options = {}) {
   return function drawObjectiveHud({ ctx, state, palette, config }) {
+    if (state?.mode === GAME_MODES.MENU) {
+      return;
+    }
+
     const puzzle = state?.systems?.puzzle;
     if (!puzzle || !puzzle.hasPuzzle) {
       return;

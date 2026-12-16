@@ -1,4 +1,5 @@
 import { INTERACTION_CONFIG, PUZZLE_CONFIG } from '../../core/config.js';
+import { GAME_MODES } from '../../core/state.js';
 import { getAudioHudLayout } from './audio.js';
 import { getTorqueHudLayout } from './torque.js';
 import {
@@ -127,6 +128,10 @@ function resolvePromptPosition(screenPos, cardWidth, cardHeight, canvasW, canvas
  */
 export function createInteractionHighlightLayer() {
   return function drawInteractionHighlight({ ctx, state, palette, elapsedSeconds }) {
+    if (state?.mode === GAME_MODES.MENU) {
+      return;
+    }
+
     const interaction = state?.systems?.interaction;
     if (!interaction) {
       return;
@@ -207,6 +212,10 @@ export function createInteractionPromptLayer(options = {}) {
   let cachedTarget = null;
 
   function drawInteractionPrompt({ ctx, state, camera, palette, config, elapsedSeconds }) {
+    if (state?.mode === GAME_MODES.MENU) {
+      return;
+    }
+
     const interaction = state?.systems?.interaction;
     if (!interaction) {
       return;
