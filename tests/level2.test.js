@@ -188,7 +188,7 @@ test('LEVEL_2_SILTED_SIPHON exposes valid normalized schema, explicit 1280x720 g
   assert.equal(LEVEL_2_SILTED_SIPHON.name, 'The Silted Siphon');
   assert.equal(LEVEL_2_SILTED_SIPHON.subtitle, 'Twin Sluice Vault');
 
-  assert.deepEqual(CAMPAIGN_LEVELS, [LEVEL_1_SILENT_RESERVOIR, LEVEL_2_SILTED_SIPHON]);
+  assert.deepEqual(CAMPAIGN_LEVELS.slice(0, 2), [LEVEL_1_SILENT_RESERVOIR, LEVEL_2_SILTED_SIPHON]);
   assert.equal(GAME_CONFIG.totalLevels, 5);
 
   const normalized = normalizeLevelDefinition(LEVEL_2_SILTED_SIPHON);
