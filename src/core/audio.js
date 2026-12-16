@@ -1,4 +1,7 @@
-import { AUDIO_CONFIG } from './config.js';
+import { AUDIO_BUSES, AUDIO_CONFIG } from './config.js';
+
+const VALID_BUSES = new Set([AUDIO_BUSES.SFX, AUDIO_BUSES.AMBIENCE]);
+const VALID_SUSTAINED_SOURCES = new Set(['oscillator', 'noise']);
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -10,11 +13,28 @@ function assertFiniteNumber(value, label) {
   }
 }
 
+function assertValidBus(bus) {
+  if (typeof bus !== 'string' || !VALID_BUSES.has(bus)) {
+    throw new RangeError(
+      `Invalid audio bus "${bus}". Expected "${AUDIO_BUSES.SFX}" or "${AUDIO_BUSES.AMBIENCE}".`
+    );
+  }
+  return bus;
+}
+
+function assertPositiveFrequency(frequency, label = 'Audio frequency') {
+  assertFiniteNumber(frequency, label);
+  if (frequency <= 0) {
+    throw new RangeError(`${label} must be > 0, received ${frequency}.`);
+  }
+  return frequency;
+}
+
 function setAudioParamSafe(param, value, time) {
-  if (!param) {
+  if (!param || typeof value !== 'number' || !Number.isFinite(value)) {
     return;
   }
-  if (typeof param.setValueAtTime === 'function' && typeof time === 'number') {
+  if (typeof param.setValueAtTime === 'function' && typeof time === 'number' && Number.isFinite(time)) {
     param.setValueAtTime(value, time);
   } else {
     param.value = value;
@@ -22,12 +42,21 @@ function setAudioParamSafe(param, value, time) {
 }
 
 function rampAudioParamSafe(param, value, endTime, exponential = false) {
-  if (!param) {
+  if (!param || typeof value !== 'number' || !Number.isFinite(value)) {
     return;
   }
-  if (exponential && typeof param.exponentialRampToValueAtTime === 'function') {
+  if (
+    exponential &&
+    typeof param.exponentialRampToValueAtTime === 'function' &&
+    typeof endTime === 'number' &&
+    Number.isFinite(endTime)
+  ) {
     param.exponentialRampToValueAtTime(Math.max(1e-4, value), endTime);
-  } else if (typeof param.linearRampToValueAtTime === 'function') {
+  } else if (
+    typeof param.linearRampToValueAtTime === 'function' &&
+    typeof endTime === 'number' &&
+    Number.isFinite(endTime)
+  ) {
     param.linearRampToValueAtTime(value, endTime);
   } else {
     param.value = value;
@@ -36,8 +65,8 @@ function rampAudioParamSafe(param, value, endTime, exponential = false) {
 
 /**
  * Reusable Web Audio engine managing lazy single-instance AudioContext creation,
- * browser autoplay gesture unlock, master gain, mute, pause silencing,
- * concurrency caps, and graceful fallback when Web Audio is unavailable.
+ * browser autoplay gesture unlock, master/SFX/ambience buses, sustained voices,
+ * mute, pause silencing, concurrency caps, and graceful fallback when Web Audio is unavailable.
  */
 export function createAudioManager({
   config = AUDIO_CONFIG,
@@ -50,26 +79,49 @@ export function createAudioManager({
     throw new RangeError('Audio masterVolume must be within [0, 1].');
   }
 
+  const initialSfxVolume = config?.sfxVolume ?? AUDIO_CONFIG.sfxVolume;
+  assertFiniteNumber(initialSfxVolume, 'Audio sfxVolume');
+  if (initialSfxVolume < 0 || initialSfxVolume > 1) {
+    throw new RangeError('Audio sfxVolume must be within [0, 1].');
+  }
+
+  const initialAmbienceVolume = config?.ambienceVolume ?? AUDIO_CONFIG.ambienceVolume;
+  assertFiniteNumber(initialAmbienceVolume, 'Audio ambienceVolume');
+  if (initialAmbienceVolume < 0 || initialAmbienceVolume > 1) {
+    throw new RangeError('Audio ambienceVolume must be within [0, 1].');
+  }
+
   const maxConcurrentVoices = Math.max(
     1,
     Math.floor(config?.maxConcurrentVoices ?? AUDIO_CONFIG.maxConcurrentVoices)
+  );
+  const maxSustainedVoices = Math.max(
+    1,
+    Math.floor(config?.maxSustainedVoices ?? AUDIO_CONFIG.maxSustainedVoices)
   );
   const enabledDefault = config?.enabled ?? AUDIO_CONFIG.enabled;
 
   let enabled = Boolean(enabledDefault);
   let masterVolume = clamp(initialVolume, 0, 1);
+  let sfxVolume = clamp(initialSfxVolume, 0, 1);
+  let ambienceVolume = clamp(initialAmbienceVolume, 0, 1);
   let muted = Boolean(config?.muted ?? AUDIO_CONFIG.muted);
   let paused = false;
   let audioContext = null;
   let masterGain = null;
+  let sfxGain = null;
+  let ambienceGain = null;
   let compressor = null;
   let noiseBuffer = null;
   let unlocked = false;
   let initFailed = false;
   let destroyed = false;
   let lastState = null;
+  let nextSustainedSeq = 0;
 
   const activeVoices = new Set();
+  const sustainedVoices = new Set();
+  const sustainedVoicesById = new Map();
 
   function resolveAudioContextClass() {
     if (injectedAudioContextClass !== undefined) {
@@ -104,6 +156,18 @@ export function createAudioManager({
     setAudioParamSafe(masterGain.gain, targetGain, audioContext.currentTime ?? 0);
   }
 
+  function applyBusGain(bus) {
+    if (!audioContext) {
+      return;
+    }
+    const now = audioContext.currentTime ?? 0;
+    if (bus === AUDIO_BUSES.SFX && sfxGain) {
+      setAudioParamSafe(sfxGain.gain, sfxVolume, now);
+    } else if (bus === AUDIO_BUSES.AMBIENCE && ambienceGain) {
+      setAudioParamSafe(ambienceGain.gain, ambienceVolume, now);
+    }
+  }
+
   function getSnapshot() {
     const available = isAvailable();
     const effectiveVolume = enabled && !muted && !paused ? masterVolume : 0;
@@ -115,9 +179,12 @@ export function createAudioManager({
       muted,
       paused,
       masterVolume,
+      sfxVolume,
+      ambienceVolume,
       effectiveVolume,
       contextState: audioContext?.state ?? 'uninitialized',
-      activeVoiceCount: activeVoices.size
+      activeVoiceCount: activeVoices.size,
+      sustainedVoiceCount: sustainedVoices.size
     });
   }
 
@@ -133,13 +200,21 @@ export function createAudioManager({
       return Boolean(masterGain);
     }
     try {
+      // Master gain stays gains[0] for Web Audio bus hierarchy & test inspection compatibility.
       masterGain = audioContext.createGain();
       if (typeof audioContext.createDynamicsCompressor === 'function') {
         compressor = audioContext.createDynamicsCompressor();
         compressor.connect(masterGain);
       }
+      const mixDestination = compressor ?? masterGain;
+      sfxGain = audioContext.createGain();
+      ambienceGain = audioContext.createGain();
+      sfxGain.connect(mixDestination);
+      ambienceGain.connect(mixDestination);
       masterGain.connect(audioContext.destination);
       applyMasterGain();
+      applyBusGain(AUDIO_BUSES.SFX);
+      applyBusGain(AUDIO_BUSES.AMBIENCE);
       return true;
     } catch {
       initFailed = true;
@@ -147,8 +222,12 @@ export function createAudioManager({
     }
   }
 
-  function getOutputNode() {
-    return compressor ?? masterGain;
+  function getOutputNode(bus = AUDIO_BUSES.SFX) {
+    const resolvedBus = assertValidBus(bus);
+    if (resolvedBus === AUDIO_BUSES.AMBIENCE) {
+      return ambienceGain ?? compressor ?? masterGain;
+    }
+    return sfxGain ?? compressor ?? masterGain;
   }
 
   function unlock(stateOverride = lastState) {
@@ -188,6 +267,8 @@ export function createAudioManager({
             .then(() => {
               unlocked = audioContext !== null && audioContext.state !== 'suspended';
               applyMasterGain();
+              applyBusGain(AUDIO_BUSES.SFX);
+              applyBusGain(AUDIO_BUSES.AMBIENCE);
               syncState();
             })
             .catch(() => {
@@ -204,11 +285,30 @@ export function createAudioManager({
 
     unlocked = audioContext.state !== 'suspended' && audioContext.state !== 'closed';
     applyMasterGain();
+    applyBusGain(AUDIO_BUSES.SFX);
+    applyBusGain(AUDIO_BUSES.AMBIENCE);
     syncState();
     return unlocked;
   }
 
-  function registerVoice(tag, sourceNode, voiceGainNode) {
+  function disconnectNodesSafe(...nodes) {
+    for (let i = 0; i < nodes.length; i += 1) {
+      try {
+        nodes[i]?.disconnect?.();
+      } catch {
+        // Ignore already-disconnected nodes.
+      }
+    }
+  }
+
+  function matchesTagPrefix(tag, tagPrefix) {
+    if (!tagPrefix) {
+      return true;
+    }
+    return tag === tagPrefix || tag.startsWith(`${tagPrefix}-`);
+  }
+
+  function registerTransientVoice(tag, bus, sourceNode, voiceGainNode, filterNode = null) {
     if (activeVoices.size >= maxConcurrentVoices) {
       const oldest = activeVoices.values().next().value;
       if (oldest) {
@@ -223,29 +323,24 @@ export function createAudioManager({
       }
       cleaned = true;
       activeVoices.delete(voice);
-      try {
-        sourceNode.disconnect?.();
-      } catch {
-        // Ignore already-disconnected nodes.
-      }
-      try {
-        voiceGainNode.disconnect?.();
-      } catch {
-        // Ignore already-disconnected nodes.
-      }
+      disconnectNodesSafe(sourceNode, filterNode, voiceGainNode);
     };
 
     const voice = {
       tag: tag ?? 'sfx',
+      bus,
       stop(fadeSeconds = 0.03) {
         if (cleaned || !audioContext) {
           cleanup();
           return;
         }
+        const safeFade = typeof fadeSeconds === 'number' && Number.isFinite(fadeSeconds)
+          ? Math.max(0, fadeSeconds)
+          : 0.03;
         const now = audioContext.currentTime ?? 0;
-        const stopAt = now + Math.max(0, fadeSeconds);
+        const stopAt = now + safeFade;
         try {
-          if (fadeSeconds > 0 && voiceGainNode?.gain) {
+          if (safeFade > 0 && voiceGainNode?.gain) {
             const currentVal = voiceGainNode.gain.value ?? 0.1;
             setAudioParamSafe(voiceGainNode.gain, Math.max(1e-4, currentVal), now);
             rampAudioParamSafe(voiceGainNode.gain, 1e-4, stopAt, true);
@@ -273,19 +368,32 @@ export function createAudioManager({
     gain = 0.12,
     attackSeconds = 0.015,
     delaySeconds = 0,
-    tag = 'sfx'
+    tag = 'sfx',
+    bus = AUDIO_BUSES.SFX
   } = {}) {
-    if (!isPlayableState() || !getOutputNode()) {
+    const resolvedBus = assertValidBus(bus);
+    const outputNode = getOutputNode(resolvedBus);
+    if (!isPlayableState() || !outputNode) {
       return false;
     }
     if (typeof audioContext.createOscillator !== 'function') {
       return false;
     }
+    if (typeof frequency !== 'number' || !Number.isFinite(frequency) || frequency <= 0) {
+      return false;
+    }
 
-    const now = (audioContext.currentTime ?? 0) + Math.max(0, delaySeconds);
-    const totalDur = Math.max(0.02, duration);
-    const attack = Math.min(totalDur * 0.45, Math.max(0.004, attackSeconds));
-    const peakGain = clamp(gain, 0, 1);
+    const safeDelay = typeof delaySeconds === 'number' && Number.isFinite(delaySeconds)
+      ? Math.max(0, delaySeconds)
+      : 0;
+    const safeDuration = typeof duration === 'number' && Number.isFinite(duration)
+      ? Math.max(0.02, duration)
+      : 0.2;
+    const safeAttack = typeof attackSeconds === 'number' && Number.isFinite(attackSeconds)
+      ? clamp(attackSeconds, 0.004, safeDuration * 0.45)
+      : Math.min(safeDuration * 0.45, 0.015);
+    const peakGain = typeof gain === 'number' && Number.isFinite(gain) ? clamp(gain, 0, 1) : 0.12;
+    const now = (audioContext.currentTime ?? 0) + safeDelay;
 
     try {
       const osc = audioContext.createOscillator();
@@ -293,19 +401,19 @@ export function createAudioManager({
       osc.type = type;
       setAudioParamSafe(osc.frequency, frequency, now);
       if (typeof endFrequency === 'number' && Number.isFinite(endFrequency)) {
-        rampAudioParamSafe(osc.frequency, endFrequency, now + totalDur, endFrequency > 0);
+        rampAudioParamSafe(osc.frequency, endFrequency, now + safeDuration, endFrequency > 0);
       }
 
       setAudioParamSafe(env.gain, 1e-4, now);
-      rampAudioParamSafe(env.gain, Math.max(1e-4, peakGain), now + attack, false);
-      rampAudioParamSafe(env.gain, 1e-4, now + totalDur, true);
+      rampAudioParamSafe(env.gain, Math.max(1e-4, peakGain), now + safeAttack, false);
+      rampAudioParamSafe(env.gain, 1e-4, now + safeDuration, true);
 
       osc.connect(env);
-      env.connect(getOutputNode());
+      env.connect(outputNode);
 
-      registerVoice(tag, osc, env);
+      registerTransientVoice(tag, resolvedBus, osc, env);
       osc.start?.(now);
-      osc.stop?.(now + totalDur + 0.015);
+      osc.stop?.(now + safeDuration + 0.015);
       return true;
     } catch {
       return false;
@@ -320,7 +428,7 @@ export function createAudioManager({
       return null;
     }
     const sampleRate = audioContext.sampleRate || 44100;
-    const length = Math.max(128, Math.floor(sampleRate * 0.25));
+    const length = Math.max(128, Math.floor(sampleRate * 0.5));
     const buffer = audioContext.createBuffer(1, length, sampleRate);
     const data = buffer.getChannelData?.(0);
     if (data) {
@@ -342,12 +450,18 @@ export function createAudioManager({
     gain = 0.1,
     attackSeconds = 0.008,
     delaySeconds = 0,
-    tag = 'sfx'
+    tag = 'sfx',
+    bus = AUDIO_BUSES.SFX
   } = {}) {
-    if (!isPlayableState() || !getOutputNode()) {
+    const resolvedBus = assertValidBus(bus);
+    const outputNode = getOutputNode(resolvedBus);
+    if (!isPlayableState() || !outputNode) {
       return false;
     }
     if (typeof audioContext.createBufferSource !== 'function') {
+      return false;
+    }
+    if (typeof frequency !== 'number' || !Number.isFinite(frequency) || frequency <= 0) {
       return false;
     }
 
@@ -356,10 +470,18 @@ export function createAudioManager({
       return false;
     }
 
-    const now = (audioContext.currentTime ?? 0) + Math.max(0, delaySeconds);
-    const totalDur = Math.max(0.02, duration);
-    const attack = Math.min(totalDur * 0.4, Math.max(0.003, attackSeconds));
-    const peakGain = clamp(gain, 0, 1);
+    const safeDelay = typeof delaySeconds === 'number' && Number.isFinite(delaySeconds)
+      ? Math.max(0, delaySeconds)
+      : 0;
+    const safeDuration = typeof duration === 'number' && Number.isFinite(duration)
+      ? Math.max(0.02, duration)
+      : 0.14;
+    const safeAttack = typeof attackSeconds === 'number' && Number.isFinite(attackSeconds)
+      ? clamp(attackSeconds, 0.003, safeDuration * 0.4)
+      : Math.min(safeDuration * 0.4, 0.008);
+    const safeQ = typeof q === 'number' && Number.isFinite(q) ? clamp(q, 0.01, 40) : 2.5;
+    const peakGain = typeof gain === 'number' && Number.isFinite(gain) ? clamp(gain, 0, 1) : 0.1;
+    const now = (audioContext.currentTime ?? 0) + safeDelay;
 
     try {
       const src = audioContext.createBufferSource();
@@ -367,15 +489,16 @@ export function createAudioManager({
 
       const env = audioContext.createGain();
       setAudioParamSafe(env.gain, 1e-4, now);
-      rampAudioParamSafe(env.gain, Math.max(1e-4, peakGain), now + attack, false);
-      rampAudioParamSafe(env.gain, 1e-4, now + totalDur, true);
+      rampAudioParamSafe(env.gain, Math.max(1e-4, peakGain), now + safeAttack, false);
+      rampAudioParamSafe(env.gain, 1e-4, now + safeDuration, true);
 
+      let filter = null;
       if (typeof audioContext.createBiquadFilter === 'function') {
-        const filter = audioContext.createBiquadFilter();
+        filter = audioContext.createBiquadFilter();
         filter.type = filterType;
         setAudioParamSafe(filter.frequency, frequency, now);
         if (filter.Q) {
-          setAudioParamSafe(filter.Q, q, now);
+          setAudioParamSafe(filter.Q, safeQ, now);
         }
         src.connect(filter);
         filter.connect(env);
@@ -383,20 +506,294 @@ export function createAudioManager({
         src.connect(env);
       }
 
-      env.connect(getOutputNode());
-      registerVoice(tag, src, env);
+      env.connect(outputNode);
+      registerTransientVoice(tag, resolvedBus, src, env, filter);
       src.start?.(now);
-      src.stop?.(now + totalDur + 0.015);
+      src.stop?.(now + safeDuration + 0.015);
       return true;
     } catch {
       return false;
     }
   }
 
+  /**
+   * Starts or reuses an isolated sustained/looping procedural voice on the requested audio bus.
+   * Uses a dedicated sustained-voice tracking budget so transient SFX bursts cannot evict loops.
+   */
+  function startSustainedVoice({
+    id,
+    tag = 'sustained',
+    bus = AUDIO_BUSES.SFX,
+    sourceType = 'oscillator',
+    type = 'sine',
+    frequency = 110,
+    filterType = 'bandpass',
+    q = 2.0,
+    gain = 0.08,
+    attackSeconds = 0.04,
+    loop = true,
+    replace = false
+  } = {}) {
+    const resolvedBus = assertValidBus(bus);
+
+    if (id !== undefined && id !== null && (typeof id !== 'string' || id.trim().length === 0)) {
+      throw new TypeError('Sustained voice id must be a non-empty string when provided.');
+    }
+    if (typeof sourceType !== 'string' || !VALID_SUSTAINED_SOURCES.has(sourceType)) {
+      throw new RangeError(
+        `Invalid sustained voice sourceType "${sourceType}". Expected "oscillator" or "noise".`
+      );
+    }
+    assertPositiveFrequency(frequency, 'Sustained voice frequency');
+    assertFiniteNumber(gain, 'Sustained voice gain');
+    assertFiniteNumber(attackSeconds, 'Sustained voice attackSeconds');
+    if (attackSeconds < 0) {
+      throw new RangeError(`Sustained voice attackSeconds must be >= 0, received ${attackSeconds}.`);
+    }
+
+    const outputNode = getOutputNode(resolvedBus);
+    if (!isPlayableState() || !outputNode) {
+      return null;
+    }
+
+    const resolvedId = id !== undefined && id !== null ? id.trim() : `sustained-${++nextSustainedSeq}`;
+    if (sustainedVoicesById.has(resolvedId)) {
+      const existing = sustainedVoicesById.get(resolvedId);
+      if (!replace) {
+        return existing;
+      }
+      existing.stop(0.01);
+    }
+
+    if (sustainedVoices.size >= maxSustainedVoices) {
+      const oldest = sustainedVoices.values().next().value;
+      if (oldest) {
+        oldest.stop(0.01);
+      }
+    }
+
+    const initialGain = clamp(gain, 0, 1);
+    const safeAttack = Math.max(0.004, attackSeconds);
+    const safeQ = typeof q === 'number' && Number.isFinite(q) ? clamp(q, 0.01, 40) : 2.0;
+    const now = audioContext.currentTime ?? 0;
+
+    let sourceNode = null;
+    let filterNode = null;
+    let envNode = null;
+    let freqParam = null;
+
+    try {
+      envNode = audioContext.createGain();
+      setAudioParamSafe(envNode.gain, 1e-4, now);
+      rampAudioParamSafe(envNode.gain, Math.max(1e-4, initialGain), now + safeAttack, false);
+
+      if (sourceType === 'oscillator') {
+        if (typeof audioContext.createOscillator !== 'function') {
+          disconnectNodesSafe(envNode);
+          return null;
+        }
+        sourceNode = audioContext.createOscillator();
+        sourceNode.type = type;
+        setAudioParamSafe(sourceNode.frequency, frequency, now);
+        freqParam = sourceNode.frequency;
+        sourceNode.connect(envNode);
+      } else {
+        if (typeof audioContext.createBufferSource !== 'function') {
+          disconnectNodesSafe(envNode);
+          return null;
+        }
+        const buffer = getOrCreateNoiseBuffer();
+        if (!buffer) {
+          disconnectNodesSafe(envNode);
+          return null;
+        }
+        sourceNode = audioContext.createBufferSource();
+        sourceNode.buffer = buffer;
+        sourceNode.loop = Boolean(loop);
+        if (typeof audioContext.createBiquadFilter === 'function') {
+          filterNode = audioContext.createBiquadFilter();
+          filterNode.type = filterType;
+          setAudioParamSafe(filterNode.frequency, frequency, now);
+          if (filterNode.Q) {
+            setAudioParamSafe(filterNode.Q, safeQ, now);
+          }
+          freqParam = filterNode.frequency;
+          sourceNode.connect(filterNode);
+          filterNode.connect(envNode);
+        } else {
+          sourceNode.connect(envNode);
+        }
+      }
+
+      envNode.connect(outputNode);
+    } catch {
+      disconnectNodesSafe(sourceNode, filterNode, envNode);
+      return null;
+    }
+
+    let currentFrequency = frequency;
+    let currentGain = initialGain;
+    let cleaned = false;
+
+    const cleanup = () => {
+      if (cleaned) {
+        return;
+      }
+      cleaned = true;
+      sustainedVoices.delete(internalEntry);
+      if (sustainedVoicesById.get(resolvedId) === handle) {
+        sustainedVoicesById.delete(resolvedId);
+      }
+      disconnectNodesSafe(sourceNode, filterNode, envNode);
+    };
+
+    function setFrequency(nextFrequency, rampSeconds = 0.03) {
+      assertPositiveFrequency(nextFrequency, 'Sustained voice frequency');
+      assertFiniteNumber(rampSeconds, 'Sustained voice rampSeconds');
+      if (cleaned || !audioContext || !freqParam) {
+        return false;
+      }
+      const safeRamp = Math.max(0, rampSeconds);
+      const t = audioContext.currentTime ?? 0;
+      if (safeRamp > 0) {
+        setAudioParamSafe(freqParam, currentFrequency, t);
+        rampAudioParamSafe(freqParam, nextFrequency, t + safeRamp, false);
+      } else {
+        setAudioParamSafe(freqParam, nextFrequency, t);
+      }
+      currentFrequency = nextFrequency;
+      return true;
+    }
+
+    function setGain(nextGain, rampSeconds = 0.03) {
+      assertFiniteNumber(nextGain, 'Sustained voice gain');
+      assertFiniteNumber(rampSeconds, 'Sustained voice rampSeconds');
+      if (cleaned || !audioContext || !envNode?.gain) {
+        return false;
+      }
+      const clampedGain = clamp(nextGain, 0, 1);
+      const safeRamp = Math.max(0, rampSeconds);
+      const t = audioContext.currentTime ?? 0;
+      if (safeRamp > 0) {
+        setAudioParamSafe(envNode.gain, Math.max(1e-4, currentGain), t);
+        rampAudioParamSafe(envNode.gain, clampedGain, t + safeRamp, clampedGain > 0);
+      } else {
+        setAudioParamSafe(envNode.gain, clampedGain, t);
+      }
+      currentGain = clampedGain;
+      return true;
+    }
+
+    function stop(fadeSeconds = 0.03) {
+      if (cleaned || !audioContext) {
+        cleanup();
+        return;
+      }
+      const safeFade =
+        typeof fadeSeconds === 'number' && Number.isFinite(fadeSeconds)
+          ? Math.max(0, fadeSeconds)
+          : 0.03;
+      const t = audioContext.currentTime ?? 0;
+      const stopAt = t + safeFade;
+      try {
+        if (safeFade > 0 && envNode?.gain) {
+          setAudioParamSafe(envNode.gain, Math.max(1e-4, currentGain), t);
+          rampAudioParamSafe(envNode.gain, 1e-4, stopAt, true);
+        }
+        sourceNode.stop?.(stopAt);
+      } catch {
+        // Ignore invalid state stops.
+      }
+      cleanup();
+    }
+
+    const handle = Object.freeze({
+      id: resolvedId,
+      tag: tag ?? 'sustained',
+      bus: resolvedBus,
+      sourceType,
+      isActive: () => !cleaned && !destroyed,
+      getFrequency: () => currentFrequency,
+      getGain: () => currentGain,
+      setFrequency,
+      setGain,
+      stop
+    });
+
+    const internalEntry = {
+      id: resolvedId,
+      tag: tag ?? 'sustained',
+      bus: resolvedBus,
+      stop,
+      handle
+    };
+
+    if (sourceNode) {
+      sourceNode.onended = cleanup;
+    }
+
+    sustainedVoices.add(internalEntry);
+    sustainedVoicesById.set(resolvedId, handle);
+
+    try {
+      sourceNode.start?.(now);
+    } catch {
+      cleanup();
+      return null;
+    }
+
+    return handle;
+  }
+
+  function getSustainedVoice(id) {
+    if (typeof id !== 'string' || id.length === 0) {
+      return null;
+    }
+    const handle = sustainedVoicesById.get(id) ?? null;
+    return handle && handle.isActive() ? handle : null;
+  }
+
+  function hasSustainedVoice(id) {
+    return getSustainedVoice(id) !== null;
+  }
+
+  function stopSustainedVoice(id, fadeSeconds = 0.03) {
+    const handle = getSustainedVoice(id);
+    if (!handle) {
+      return false;
+    }
+    handle.stop(fadeSeconds);
+    return true;
+  }
+
   function stopByTag(tagPrefix, fadeSeconds = 0.03) {
     const matches = [];
     for (const voice of activeVoices) {
-      if (!tagPrefix || voice.tag === tagPrefix || voice.tag.startsWith(`${tagPrefix}-`)) {
+      if (matchesTagPrefix(voice.tag, tagPrefix)) {
+        matches.push(voice);
+      }
+    }
+    for (const voice of sustainedVoices) {
+      if (matchesTagPrefix(voice.tag, tagPrefix)) {
+        matches.push(voice);
+      }
+    }
+    for (let i = 0; i < matches.length; i += 1) {
+      matches[i].stop(fadeSeconds);
+    }
+    return matches.length;
+  }
+
+  function stopByBus(bus, fadeSeconds = 0.03) {
+    const resolvedBus = assertValidBus(bus);
+    const matches = [];
+    for (const voice of activeVoices) {
+      if (voice.bus === resolvedBus) {
+        matches.push(voice);
+      }
+    }
+    for (const voice of sustainedVoices) {
+      if (voice.bus === resolvedBus) {
         matches.push(voice);
       }
     }
@@ -410,17 +807,43 @@ export function createAudioManager({
     return stopByTag(null, fadeSeconds);
   }
 
+  function emitVolumeChanged() {
+    events?.emit('audio:volumeChanged', {
+      masterVolume,
+      sfxVolume,
+      ambienceVolume,
+      muted,
+      effectiveVolume: enabled && !muted && !paused ? masterVolume : 0
+    });
+  }
+
   function setMasterVolume(nextVolume) {
     assertFiniteNumber(nextVolume, 'Audio masterVolume');
     masterVolume = clamp(nextVolume, 0, 1);
     applyMasterGain();
     syncState();
-    events?.emit('audio:volumeChanged', {
-      masterVolume,
-      muted,
-      effectiveVolume: enabled && !muted && !paused ? masterVolume : 0
-    });
+    emitVolumeChanged();
     return masterVolume;
+  }
+
+  function setBusVolume(bus, nextVolume) {
+    const resolvedBus = assertValidBus(bus);
+    assertFiniteNumber(nextVolume, `Audio ${resolvedBus}Volume`);
+    const clamped = clamp(nextVolume, 0, 1);
+    if (resolvedBus === AUDIO_BUSES.SFX) {
+      sfxVolume = clamped;
+    } else {
+      ambienceVolume = clamped;
+    }
+    applyBusGain(resolvedBus);
+    syncState();
+    emitVolumeChanged();
+    return clamped;
+  }
+
+  function getBusVolume(bus) {
+    const resolvedBus = assertValidBus(bus);
+    return resolvedBus === AUDIO_BUSES.SFX ? sfxVolume : ambienceVolume;
   }
 
   function setMuted(nextMuted) {
@@ -478,6 +901,8 @@ export function createAudioManager({
     stopAll(0.02);
     paused = false;
     applyMasterGain();
+    applyBusGain(AUDIO_BUSES.SFX);
+    applyBusGain(AUDIO_BUSES.AMBIENCE);
     syncState(stateOverride);
   }
 
@@ -485,6 +910,8 @@ export function createAudioManager({
     destroyed = true;
     stopAll(0);
     activeVoices.clear();
+    sustainedVoices.clear();
+    sustainedVoicesById.clear();
     if (audioContext && typeof audioContext.close === 'function' && audioContext.state !== 'closed') {
       try {
         const res = audioContext.close();
@@ -497,6 +924,8 @@ export function createAudioManager({
     }
     audioContext = null;
     masterGain = null;
+    sfxGain = null;
+    ambienceGain = null;
     compressor = null;
     noiseBuffer = null;
     unlocked = false;
@@ -507,10 +936,22 @@ export function createAudioManager({
     unlock,
     scheduleTone,
     scheduleNoise,
+    startSustainedVoice,
+    getSustainedVoice,
+    hasSustainedVoice,
+    stopSustainedVoice,
+    getSustainedVoiceCount: () => sustainedVoices.size,
     stopByTag,
+    stopByBus,
     stopAll,
     getMasterVolume: () => masterVolume,
     setMasterVolume,
+    getSfxVolume: () => sfxVolume,
+    setSfxVolume: (vol) => setBusVolume(AUDIO_BUSES.SFX, vol),
+    getAmbienceVolume: () => ambienceVolume,
+    setAmbienceVolume: (vol) => setBusVolume(AUDIO_BUSES.AMBIENCE, vol),
+    getBusVolume,
+    setBusVolume,
     isMuted: () => muted,
     setMuted,
     toggleMuted,
@@ -525,6 +966,139 @@ export function createAudioManager({
     reset,
     destroy,
     getSnapshot
+  });
+}
+
+/**
+ * Coordinates global audio lifecycle state (pause, resume, menu entry, chamber restart,
+ * level transition, and teardown) independently of any specific sound subsystem like Torque.
+ */
+export function createAudioLifecycleController({
+  audio = null,
+  events: fallbackEvents = null
+} = {}) {
+  let lastContext = null;
+  let unbindBusListeners = null;
+  let destroyed = false;
+
+  function resolveEvents(ctxOverride) {
+    return ctxOverride?.events ?? lastContext?.events ?? fallbackEvents;
+  }
+
+  function syncAudioState(ctxOverride = lastContext) {
+    audio?.syncState?.(ctxOverride?.state);
+  }
+
+  function onGamePaused() {
+    if (destroyed || !audio) {
+      return;
+    }
+    audio.stopAll?.(0.03);
+    audio.setPaused?.(true);
+  }
+
+  function onGameResumed() {
+    if (destroyed || !audio) {
+      return;
+    }
+    audio.setPaused?.(false);
+    syncAudioState();
+  }
+
+  function onGameMenuEntered() {
+    if (destroyed || !audio) {
+      return;
+    }
+    audio.stopAll?.(0.02);
+    audio.setPaused?.(true);
+  }
+
+  function onGameStarted() {
+    if (destroyed || !audio) {
+      return;
+    }
+    audio.setPaused?.(false);
+    syncAudioState();
+  }
+
+  function onGameRestarted() {
+    if (destroyed || !audio) {
+      return;
+    }
+    audio.stopAll?.(0.02);
+    audio.setPaused?.(false);
+    syncAudioState();
+  }
+
+  function onLevelLoaded() {
+    if (destroyed || !audio) {
+      return;
+    }
+    audio.stopAll?.(0.02);
+    syncAudioState();
+  }
+
+  function onGameStopped() {
+    if (destroyed || !audio) {
+      return;
+    }
+    audio.stopAll?.(0.02);
+    syncAudioState();
+  }
+
+  function bindEventListeners(events) {
+    if (unbindBusListeners) {
+      unbindBusListeners();
+      unbindBusListeners = null;
+    }
+    if (!events || typeof events.on !== 'function') {
+      return;
+    }
+
+    const offs = [
+      events.on('game:paused', onGamePaused),
+      events.on('game:resumed', onGameResumed),
+      events.on('game:menuEntered', onGameMenuEntered),
+      events.on('game:started', onGameStarted),
+      events.on('game:restarted', onGameRestarted),
+      events.on('game:stopped', onGameStopped),
+      events.on('level:loaded', onLevelLoaded)
+    ];
+
+    unbindBusListeners = () => {
+      for (let i = 0; i < offs.length; i += 1) {
+        offs[i]();
+      }
+    };
+  }
+
+  function init(ctx) {
+    lastContext = ctx ?? null;
+    syncAudioState(ctx);
+    bindEventListeners(resolveEvents(ctx));
+  }
+
+  function reset(ctx) {
+    lastContext = ctx ?? lastContext;
+    audio?.reset?.(ctx?.state);
+  }
+
+  function destroy(ctx) {
+    destroyed = true;
+    if (unbindBusListeners) {
+      unbindBusListeners();
+      unbindBusListeners = null;
+    }
+    audio?.stopAll?.(0);
+    syncAudioState(ctx ?? lastContext);
+  }
+
+  return Object.freeze({
+    name: 'audioLifecycle',
+    init,
+    reset,
+    destroy,
+    isBound: () => unbindBusListeners !== null && !destroyed
   });
 }
 

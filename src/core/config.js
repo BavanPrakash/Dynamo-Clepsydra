@@ -165,11 +165,19 @@ export const TORQUE_CONFIG = Object.freeze({
   recoilDurationSeconds: 0.25
 });
 
+export const AUDIO_BUSES = Object.freeze({
+  SFX: 'sfx',
+  AMBIENCE: 'ambience'
+});
+
 export const AUDIO_CONFIG = Object.freeze({
   enabled: true,
   masterVolume: 0.55,
+  sfxVolume: 1.0,
+  ambienceVolume: 0.45,
   muted: false,
   maxConcurrentVoices: 12,
+  maxSustainedVoices: 6,
   muteAction: 'toggleMute'
 });
 

@@ -9,7 +9,8 @@ import { handleAudioToggleInput } from '../ui/layers/audio.js';
 export function createTorqueAudioController({
   audio = null,
   torque = null,
-  events: fallbackEvents = null
+  events: fallbackEvents = null,
+  manageGlobalLifecycle = true
 } = {}) {
   let lastWarningActive = false;
   let lastSpikePlayed = 0;
@@ -206,12 +207,16 @@ export function createTorqueAudioController({
       events.on('torque:spikeTriggered', onSpikeTriggered),
       events.on('torque:recovered', onRecovered),
       events.on('torque:reset', onTorqueReset),
-      events.on('torque:disabled', onTorqueReset),
-      events.on('game:paused', onGamePaused),
-      events.on('game:resumed', onGameResumed),
-      events.on('game:menuEntered', onGameMenuEntered),
-      events.on('game:started', onGameStarted)
+      events.on('torque:disabled', onTorqueReset)
     ];
+    if (manageGlobalLifecycle) {
+      offs.push(
+        events.on('game:paused', onGamePaused),
+        events.on('game:resumed', onGameResumed),
+        events.on('game:menuEntered', onGameMenuEntered),
+        events.on('game:started', onGameStarted)
+      );
+    }
 
     unbindBusListeners = () => {
       for (let i = 0; i < offs.length; i += 1) {

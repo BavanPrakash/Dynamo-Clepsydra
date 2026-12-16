@@ -2,6 +2,7 @@ import {
   GAME_CONFIG,
   bindBrowserAudioUnlock,
   bindBrowserInput,
+  createAudioLifecycleController,
   createAudioManager,
   createCamera,
   createEventBus,
@@ -445,12 +446,19 @@ export function bootstrapGame({
         ...audioOptions
       })
     : null;
+  const audioLifecycle = audioManager
+    ? createAudioLifecycleController({
+        audio: audioManager,
+        events
+      })
+    : null;
   const torqueAudioController =
     audioManager && torqueSystem
       ? createTorqueAudioController({
           audio: audioManager,
           torque: torqueSystem,
-          events
+          events,
+          manageGlobalLifecycle: false
         })
       : null;
   const shadowSystem =
@@ -743,6 +751,9 @@ export function bootstrapGame({
   if (torqueAudioController && !systems.some((system) => system?.name === 'torqueAudio')) {
     engineSystems.push(torqueAudioController);
   }
+  if (audioLifecycle && !systems.some((system) => system?.name === 'audioLifecycle')) {
+    engineSystems.push(audioLifecycle);
+  }
   if (shadowSystem && !systems.some((system) => system?.name === 'shadow')) {
     engineSystems.push(shadowSystem);
   }
@@ -781,7 +792,9 @@ export function bootstrapGame({
   if (torqueAudioController) {
     controllerResetList.push(torqueAudioController);
   }
-  if (audioManager) {
+  if (audioLifecycle) {
+    controllerResetList.push(audioLifecycle);
+  } else if (audioManager) {
     controllerResetList.push({ reset: (ctx) => audioManager.reset(ctx?.state) });
   }
 
@@ -970,13 +983,10 @@ export function bootstrapGame({
     menuController.syncSlice({ state, events });
   }
 
-  const offMenuEnteredAudio = events.on('game:menuEntered', () => {
-    audioManager?.stopAll?.(0.02);
-    audioManager?.setPaused?.(true);
+  const offMenuEnteredSync = events.on('game:menuEntered', () => {
     menuController?.syncSlice?.({ state, events });
   });
-  const offGameStartedAudio = events.on('game:started', () => {
-    audioManager?.setPaused?.(false);
+  const offGameStartedSync = events.on('game:started', () => {
     menuController?.syncSlice?.({ state, events });
   });
   const offMenuProgCompleted = events.on('progression:levelCompleted', () => {
@@ -1001,8 +1011,8 @@ export function bootstrapGame({
 
   const destroy = () => {
     win.removeEventListener?.('resize', onResize);
-    offMenuEnteredAudio();
-    offGameStartedAudio();
+    offMenuEnteredSync();
+    offGameStartedSync();
     offMenuProgCompleted();
     offMenuProgUnlocked();
     offMenuProgReset();
@@ -1050,6 +1060,7 @@ export function bootstrapGame({
     gates: gateSystem,
     torque: torqueSystem,
     audio: audioManager,
+    audioLifecycle,
     torqueAudio: torqueAudioController,
     shadow: shadowSystem,
     puzzle: puzzleSystem,

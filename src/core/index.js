@@ -14,9 +14,14 @@ export {
   PUZZLE_CONFIG,
   SHADOW_CONFIG,
   TORQUE_CONFIG,
+  AUDIO_BUSES,
   AUDIO_CONFIG
 } from './config.js';
-export { createAudioManager, bindBrowserAudioUnlock } from './audio.js';
+export {
+  createAudioManager,
+  createAudioLifecycleController,
+  bindBrowserAudioUnlock
+} from './audio.js';
 export {
   PROGRESSION_STORAGE_VERSION,
   DEFAULT_PROGRESSION_STORAGE_KEY,
