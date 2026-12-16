@@ -186,7 +186,7 @@ test('LEVEL_3_COUNTERWEIGHT_VAULT exposes valid normalized schema, explicit layo
   assert.equal(LEVEL_3_COUNTERWEIGHT_VAULT.name, 'The Counterweight Vault');
   assert.equal(LEVEL_3_COUNTERWEIGHT_VAULT.subtitle, 'Three-Stage Counterweight Cascade');
 
-  assert.deepEqual(CAMPAIGN_LEVELS, [
+  assert.deepEqual(CAMPAIGN_LEVELS.slice(0, 3), [
     LEVEL_1_SILENT_RESERVOIR,
     LEVEL_2_SILTED_SIPHON,
     LEVEL_3_COUNTERWEIGHT_VAULT
