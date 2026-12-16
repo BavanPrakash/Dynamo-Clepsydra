@@ -318,7 +318,8 @@ export function createInteractionSystem({
       activeDistance,
       cooldownRemaining,
       feedback: Object.freeze({ ...feedback }),
-      registeredCount: orderedItems.length
+      registeredCount: orderedItems.length,
+      items: Object.freeze(orderedItems.map((item) => item.getSnapshot(ctx)))
     });
   }
 

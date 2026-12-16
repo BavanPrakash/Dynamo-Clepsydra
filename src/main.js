@@ -37,6 +37,7 @@ import {
   createFlywheelHudLayer,
   createFailureOverlayLayer,
   createGateLayer,
+  createInteractableSignifierLayer,
   createInteractionHighlightLayer,
   createInteractionPromptLayer,
   createMenuController,
@@ -528,6 +529,13 @@ export function bootstrapGame({
     pipeline.register('machinery', gateLayer, {
       id: 'world-gates',
       order: 10
+    });
+  }
+
+  if (interaction && !pipeline.hasLayer('world-interactable-signifiers')) {
+    pipeline.register('machinery', createInteractableSignifierLayer(), {
+      id: 'world-interactable-signifiers',
+      order: 5
     });
   }
 

@@ -12,6 +12,13 @@ import {
   createInteractionHighlightLayer,
   createInteractionPromptLayer
 } from './interaction.js';
+import {
+  SIGNIFIER_KINDS,
+  SIGNIFIER_VISUAL_STATES,
+  classifyInteractableSignifier,
+  createInteractableSignifierLayer,
+  resolveSignifierVisualState
+} from './interactableSignifiers.js';
 import { createFlywheelHudLayer } from './flywheel.js';
 import { createWaterVesselLayer, formatVesselReadout } from './waterVessels.js';
 import { createSiphonLayer } from './siphons.js';
@@ -70,6 +77,11 @@ export {
   createShadowLayer,
   createInteractionHighlightLayer,
   createInteractionPromptLayer,
+  SIGNIFIER_KINDS,
+  SIGNIFIER_VISUAL_STATES,
+  classifyInteractableSignifier,
+  createInteractableSignifierLayer,
+  resolveSignifierVisualState,
   createFlywheelHudLayer,
   createWaterVesselLayer,
   formatVesselReadout,
