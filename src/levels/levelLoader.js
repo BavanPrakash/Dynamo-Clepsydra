@@ -806,6 +806,17 @@ export function createLevelLoader({
 
     // 4. Reset runtime snapshots & timers to clean entry state.
     resetChamberForLoadedLevel(ctx);
+
+    const targetState = ctx?.state ?? state;
+    targetState?.setSystemSlice?.(
+      'chamber',
+      Object.freeze({
+        number: levelDef.number,
+        id: levelDef.id,
+        name: levelDef.name,
+        subtitle: levelDef.subtitle
+      })
+    );
   }
 
   function resolveTargetDefinition(levelNumberOrDef) {

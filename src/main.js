@@ -33,6 +33,7 @@ import {
   UI_LAYER,
   createAudioHudLayer,
   createCanvasRenderer,
+  createChamberHudLayer,
   createFlywheelHudLayer,
   createFailureOverlayLayer,
   createGateLayer,
@@ -343,6 +344,8 @@ export function bootstrapGame({
   failureOverlayOptions = {},
   includeMenuOverlay = true,
   menuOverlayOptions = {},
+  includeChamberHud = true,
+  chamberHudOptions = {},
   startInMenu = false,
   onMenuInput = null
 } = {}) {
@@ -564,6 +567,17 @@ export function bootstrapGame({
     pipeline.register('ui', createFlywheelHudLayer(flywheelHudOptions), {
       id: 'ui-flywheel-hud',
       order: 10
+    });
+  }
+
+  const chamberHudLayer =
+    includeChamberHud && !pipeline.hasLayer('ui-chamber-hud')
+      ? createChamberHudLayer(chamberHudOptions)
+      : null;
+  if (chamberHudLayer) {
+    pipeline.register('ui', chamberHudLayer, {
+      id: 'ui-chamber-hud',
+      order: 12
     });
   }
 
@@ -911,6 +925,16 @@ export function bootstrapGame({
       start: false,
       startLoop: false
     });
+  } else {
+    state.setSystemSlice(
+      'chamber',
+      Object.freeze({
+        number: defaultBootstrapLevel.number,
+        id: defaultBootstrapLevel.id,
+        name: defaultBootstrapLevel.name,
+        subtitle: defaultBootstrapLevel.subtitle
+      })
+    );
   }
 
   if (menuController) {
@@ -960,6 +984,7 @@ export function bootstrapGame({
     torqueEffectsLayer?.destroy?.();
     torqueHudLayer?.destroy?.();
     audioHudLayer?.destroy?.();
+    chamberHudLayer?.destroy?.();
     game.destroy();
     audioManager?.destroy?.();
   };
