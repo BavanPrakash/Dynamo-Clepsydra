@@ -111,6 +111,7 @@ export function createAudioManager({
   let masterGain = null;
   let sfxGain = null;
   let ambienceGain = null;
+  let uiMasterGain = null;
   let compressor = null;
   let noiseBuffer = null;
   let unlocked = false;
@@ -148,12 +149,31 @@ export function createAudioManager({
     );
   }
 
+  function isUiPlayableState() {
+    return (
+      !destroyed &&
+      enabled &&
+      !muted &&
+      audioContext !== null &&
+      unlocked &&
+      audioContext.state !== 'suspended' &&
+      audioContext.state !== 'closed'
+    );
+  }
+
   function applyMasterGain() {
-    if (!masterGain || !audioContext) {
+    if (!audioContext) {
       return;
     }
-    const targetGain = !enabled || muted || paused ? 0 : masterVolume;
-    setAudioParamSafe(masterGain.gain, targetGain, audioContext.currentTime ?? 0);
+    const now = audioContext.currentTime ?? 0;
+    if (masterGain) {
+      const targetGain = !enabled || muted || paused ? 0 : masterVolume;
+      setAudioParamSafe(masterGain.gain, targetGain, now);
+    }
+    if (uiMasterGain) {
+      const uiGain = !enabled || muted ? 0 : masterVolume;
+      setAudioParamSafe(uiMasterGain.gain, uiGain, now);
+    }
   }
 
   function applyBusGain(bus) {
@@ -228,6 +248,27 @@ export function createAudioManager({
       return ambienceGain ?? compressor ?? masterGain;
     }
     return sfxGain ?? compressor ?? masterGain;
+  }
+
+  function getUiOutputNode(bus = AUDIO_BUSES.SFX) {
+    assertValidBus(bus);
+    if (!audioContext) {
+      return null;
+    }
+    if (!uiMasterGain) {
+      try {
+        uiMasterGain = audioContext.createGain();
+        uiMasterGain.connect(audioContext.destination);
+        setAudioParamSafe(
+          uiMasterGain.gain,
+          !enabled || muted ? 0 : masterVolume,
+          audioContext.currentTime ?? 0
+        );
+      } catch {
+        uiMasterGain = null;
+      }
+    }
+    return uiMasterGain ?? getOutputNode(bus);
   }
 
   function unlock(stateOverride = lastState) {
@@ -369,11 +410,13 @@ export function createAudioManager({
     attackSeconds = 0.015,
     delaySeconds = 0,
     tag = 'sfx',
-    bus = AUDIO_BUSES.SFX
+    bus = AUDIO_BUSES.SFX,
+    allowWhenPaused = false
   } = {}) {
     const resolvedBus = assertValidBus(bus);
-    const outputNode = getOutputNode(resolvedBus);
-    if (!isPlayableState() || !outputNode) {
+    const playable = allowWhenPaused ? isUiPlayableState() : isPlayableState();
+    const outputNode = allowWhenPaused ? getUiOutputNode(resolvedBus) : getOutputNode(resolvedBus);
+    if (!playable || !outputNode) {
       return false;
     }
     if (typeof audioContext.createOscillator !== 'function') {
@@ -451,11 +494,13 @@ export function createAudioManager({
     attackSeconds = 0.008,
     delaySeconds = 0,
     tag = 'sfx',
-    bus = AUDIO_BUSES.SFX
+    bus = AUDIO_BUSES.SFX,
+    allowWhenPaused = false
   } = {}) {
     const resolvedBus = assertValidBus(bus);
-    const outputNode = getOutputNode(resolvedBus);
-    if (!isPlayableState() || !outputNode) {
+    const playable = allowWhenPaused ? isUiPlayableState() : isPlayableState();
+    const outputNode = allowWhenPaused ? getUiOutputNode(resolvedBus) : getOutputNode(resolvedBus);
+    if (!playable || !outputNode) {
       return false;
     }
     if (typeof audioContext.createBufferSource !== 'function') {
@@ -926,6 +971,7 @@ export function createAudioManager({
     masterGain = null;
     sfxGain = null;
     ambienceGain = null;
+    uiMasterGain = null;
     compressor = null;
     noiseBuffer = null;
     unlocked = false;
@@ -980,6 +1026,7 @@ export function createAudioLifecycleController({
   let lastContext = null;
   let unbindBusListeners = null;
   let destroyed = false;
+  const observers = new Set();
 
   function resolveEvents(ctxOverride) {
     return ctxOverride?.events ?? lastContext?.events ?? fallbackEvents;
@@ -989,61 +1036,84 @@ export function createAudioLifecycleController({
     audio?.syncState?.(ctxOverride?.state);
   }
 
-  function onGamePaused() {
+  function notifyObservers(eventName, payload) {
+    for (const observer of observers) {
+      observer(eventName, payload);
+    }
+  }
+
+  function addObserver(observer) {
+    if (typeof observer !== 'function') {
+      return () => {};
+    }
+    observers.add(observer);
+    return () => {
+      observers.delete(observer);
+    };
+  }
+
+  function onGamePaused(payload) {
     if (destroyed || !audio) {
       return;
     }
     audio.stopAll?.(0.03);
     audio.setPaused?.(true);
+    notifyObservers('game:paused', payload);
   }
 
-  function onGameResumed() {
+  function onGameResumed(payload) {
     if (destroyed || !audio) {
       return;
     }
     audio.setPaused?.(false);
     syncAudioState();
+    notifyObservers('game:resumed', payload);
   }
 
-  function onGameMenuEntered() {
+  function onGameMenuEntered(payload) {
     if (destroyed || !audio) {
       return;
     }
     audio.stopAll?.(0.02);
     audio.setPaused?.(true);
+    notifyObservers('game:menuEntered', payload);
   }
 
-  function onGameStarted() {
+  function onGameStarted(payload) {
     if (destroyed || !audio) {
       return;
     }
     audio.setPaused?.(false);
     syncAudioState();
+    notifyObservers('game:started', payload);
   }
 
-  function onGameRestarted() {
+  function onGameRestarted(payload) {
     if (destroyed || !audio) {
       return;
     }
     audio.stopAll?.(0.02);
     audio.setPaused?.(false);
     syncAudioState();
+    notifyObservers('game:restarted', payload);
   }
 
-  function onLevelLoaded() {
+  function onLevelLoaded(payload) {
     if (destroyed || !audio) {
       return;
     }
     audio.stopAll?.(0.02);
     syncAudioState();
+    notifyObservers('level:loaded', payload);
   }
 
-  function onGameStopped() {
+  function onGameStopped(payload) {
     if (destroyed || !audio) {
       return;
     }
     audio.stopAll?.(0.02);
     syncAudioState();
+    notifyObservers('game:stopped', payload);
   }
 
   function bindEventListeners(events) {
@@ -1085,6 +1155,7 @@ export function createAudioLifecycleController({
 
   function destroy(ctx) {
     destroyed = true;
+    observers.clear();
     if (unbindBusListeners) {
       unbindBusListeners();
       unbindBusListeners = null;
@@ -1098,6 +1169,7 @@ export function createAudioLifecycleController({
     init,
     reset,
     destroy,
+    addObserver,
     isBound: () => unbindBusListeners !== null && !destroyed
   });
 }

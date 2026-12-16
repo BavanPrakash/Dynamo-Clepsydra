@@ -431,8 +431,16 @@ export function createMenuController({
       selectable.findIndex((btn) => btn.id === selectedButtonId)
     );
     const nextIdx = (currentIdx + delta + selectable.length) % selectable.length;
+    const previousButtonId = selectedButtonId;
     selectedButtonId = selectable[nextIdx].id;
     syncSlice(ctxOverride);
+    if (previousButtonId !== selectedButtonId) {
+      resolveEvents(ctxOverride)?.emit('menu:selectionChanged', {
+        screen,
+        previousButtonId,
+        buttonId: selectedButtonId
+      });
+    }
     return selectedButtonId;
   }
 
@@ -442,9 +450,21 @@ export function createMenuController({
     }
     const progSnap = resolveProgressionSnapshot(resolveState(ctxOverride));
     if (progSnap && levelNumber > progSnap.unlockedLevel) {
+      resolveEvents(ctxOverride)?.emit('menu:selectionRejected', {
+        screen,
+        buttonId: levelButtonId(levelNumber),
+        levelNumber,
+        reason: 'locked'
+      });
       return Object.freeze({ launched: false, reason: 'locked', levelNumber });
     }
     if (progression && !progression.canSelectLevel(levelNumber)) {
+      resolveEvents(ctxOverride)?.emit('menu:selectionRejected', {
+        screen,
+        buttonId: levelButtonId(levelNumber),
+        levelNumber,
+        reason: 'locked'
+      });
       return Object.freeze({ launched: false, reason: 'locked', levelNumber });
     }
 
@@ -463,32 +483,83 @@ export function createMenuController({
     const layout = getLayout(ctxOverride);
     const btn = layout.buttons.find((entry) => entry.id === buttonId);
     if (!btn || btn.disabled) {
+      resolveEvents(ctxOverride)?.emit('menu:selectionRejected', {
+        screen,
+        buttonId: btn?.id ?? buttonId,
+        levelNumber: btn?.levelNumber ?? null,
+        reason: btn ? 'disabled' : 'not-found'
+      });
       return Object.freeze({ activated: false, reason: btn ? 'disabled' : 'not-found', buttonId });
     }
 
     if (btn.action === 'start-campaign') {
+      resolveEvents(ctxOverride)?.emit('menu:buttonActivated', {
+        screen,
+        buttonId: btn.id,
+        action: btn.action,
+        levelNumber: 1
+      });
       return launchLevel(1, ctxOverride);
     }
     if (btn.action === 'continue-campaign') {
       if (!layout.progress.canContinue) {
+        resolveEvents(ctxOverride)?.emit('menu:selectionRejected', {
+          screen,
+          buttonId: btn.id,
+          levelNumber: null,
+          reason: 'unavailable'
+        });
         return Object.freeze({ activated: false, reason: 'unavailable', buttonId });
       }
+      resolveEvents(ctxOverride)?.emit('menu:buttonActivated', {
+        screen,
+        buttonId: btn.id,
+        action: btn.action,
+        levelNumber: layout.progress.continueLevel
+      });
       return launchLevel(layout.progress.continueLevel, ctxOverride);
     }
     if (btn.action === 'level-select') {
+      resolveEvents(ctxOverride)?.emit('menu:buttonActivated', {
+        screen,
+        buttonId: btn.id,
+        action: btn.action,
+        levelNumber: null
+      });
       openScreen(MENU_SCREENS.LEVEL_SELECT, ctxOverride);
       return Object.freeze({ activated: true, screen: MENU_SCREENS.LEVEL_SELECT });
     }
     if (btn.action === 'controls') {
+      resolveEvents(ctxOverride)?.emit('menu:buttonActivated', {
+        screen,
+        buttonId: btn.id,
+        action: btn.action,
+        levelNumber: null
+      });
       openScreen(MENU_SCREENS.CONTROLS, ctxOverride);
       return Object.freeze({ activated: true, screen: MENU_SCREENS.CONTROLS });
     }
     if (btn.action === 'back') {
+      resolveEvents(ctxOverride)?.emit('menu:buttonActivated', {
+        screen,
+        buttonId: btn.id,
+        action: btn.action,
+        levelNumber: null
+      });
       openScreen(MENU_SCREENS.TITLE, ctxOverride);
       return Object.freeze({ activated: true, screen: MENU_SCREENS.TITLE });
     }
     if (btn.action === 'select-level') {
-      return launchLevel(btn.levelNumber, ctxOverride);
+      const outcome = launchLevel(btn.levelNumber, ctxOverride);
+      if (outcome.launched) {
+        resolveEvents(ctxOverride)?.emit('menu:buttonActivated', {
+          screen,
+          buttonId: btn.id,
+          action: btn.action,
+          levelNumber: btn.levelNumber
+        });
+      }
+      return outcome;
     }
 
     return Object.freeze({ activated: false, reason: 'unknown-action', buttonId });
@@ -553,7 +624,16 @@ export function createMenuController({
         }
       }
 
-      if (pointerPressed && hit && !hit.disabled) {
+      if (pointerPressed && hit) {
+        if (hit.disabled) {
+          resolveEvents(ctx)?.emit('menu:selectionRejected', {
+            screen,
+            buttonId: hit.id,
+            levelNumber: hit.levelNumber ?? null,
+            reason: 'locked'
+          });
+          return 'menu-rejected';
+        }
         const outcome = activateButton(hit.id, ctx);
         if (outcome?.launched) {
           return 'menu-launched';

@@ -28,4 +28,5 @@ export { TORQUE_STATES, validateTorqueConfig, createTorqueSystem } from './torqu
 export { createTorqueAudioController } from './torqueAudio.js';
 export { createGameplayAudioController } from './gameplayAudio.js';
 export { createHazardAudioController } from './hazardAudio.js';
+export { createUiAudioController } from './uiAudio.js';
 export { createProgressionSystem } from './progression.js';

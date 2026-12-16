@@ -29,6 +29,7 @@ import {
   createSiphonSystem,
   createTorqueAudioController,
   createTorqueSystem,
+  createUiAudioController,
   createWaterVesselSystem
 } from './systems/index.js';
 import {
@@ -533,6 +534,15 @@ export function bootstrapGame({
         ...restProgressionOptions
       })
     : null;
+  const uiAudioController = audioManager
+    ? createUiAudioController({
+        audio: audioManager,
+        audioLifecycle,
+        puzzle: puzzleSystem,
+        progression: progressionSystem,
+        events
+      })
+    : null;
 
   const worldLayers = includeWorldLayers
     ? registerIndustrialWorldLayers(
@@ -791,6 +801,9 @@ export function bootstrapGame({
   if (progressionSystem && !systems.some((system) => system?.name === 'progression')) {
     engineSystems.push(progressionSystem);
   }
+  if (uiAudioController && !systems.some((system) => system?.name === 'uiAudio')) {
+    engineSystems.push(uiAudioController);
+  }
   if (cameraSystem) {
     engineSystems.push(cameraSystem);
   }
@@ -830,6 +843,9 @@ export function bootstrapGame({
   }
   if (hazardAudioController) {
     controllerResetList.push(hazardAudioController);
+  }
+  if (uiAudioController) {
+    controllerResetList.push(uiAudioController);
   }
 
   const onRestart = createChamberResetHandler({
@@ -1097,6 +1113,7 @@ export function bootstrapGame({
     audioLifecycle,
     gameplayAudio: gameplayAudioController,
     hazardAudio: hazardAudioController,
+    uiAudio: uiAudioController,
     torqueAudio: torqueAudioController,
     shadow: shadowSystem,
     puzzle: puzzleSystem,
