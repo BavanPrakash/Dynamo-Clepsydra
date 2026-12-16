@@ -55,6 +55,7 @@ export function createGame({
   onPausedInput = null,
   onTerminalInput = null,
   onAudioInput = null,
+  onCursorSync = null,
   isTerminalState = defaultIsTerminalState
 } = {}) {
   validateSystems(systems);
@@ -93,6 +94,7 @@ export function createGame({
     initialized = true;
     events.emit('game:initialized', { mode: state.getMode() });
     render(0);
+    onCursorSync?.(context);
     return true;
   }
 
@@ -190,6 +192,7 @@ export function createGame({
 
     // Always clear one-shot edges after a step so stale presses do not queue while paused.
     input.consumeStep();
+    onCursorSync?.(context);
   }
 
   function render(alpha = 0) {
@@ -223,6 +226,7 @@ export function createGame({
     }
     events.emit('game:menuEntered', { mode: state.getMode() });
     render(0);
+    onCursorSync?.(context);
     return true;
   }
 
@@ -246,6 +250,7 @@ export function createGame({
       gameLoop.start();
     }
     events.emit('game:started', { mode: state.getMode() });
+    onCursorSync?.(context);
     return true;
   }
 
@@ -266,6 +271,7 @@ export function createGame({
     }
     events.emit('game:paused', { mode: state.getMode() });
     render(0);
+    onCursorSync?.(context);
     return true;
   }
 
@@ -277,6 +283,7 @@ export function createGame({
 
     state.setMode(GAME_MODES.RUNNING);
     events.emit('game:resumed', { mode: state.getMode() });
+    onCursorSync?.(context);
     return true;
   }
 
@@ -299,6 +306,7 @@ export function createGame({
     state.reset({ targetMode: GAME_MODES.RUNNING });
     events.emit('game:restarted', { mode: state.getMode() });
     render(0);
+    onCursorSync?.(context);
     return true;
   }
 
@@ -322,6 +330,7 @@ export function createGame({
 
     events.emit('game:stopped', { mode: state.getMode() });
     render(0);
+    onCursorSync?.(context);
     return true;
   }
 

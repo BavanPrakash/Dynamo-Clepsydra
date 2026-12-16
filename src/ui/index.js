@@ -8,6 +8,7 @@ export const UI_LAYER = Object.freeze({
 });
 
 export { PALETTE } from './palette.js';
+export { CURSOR_TYPES, createCursorManager, resolveCanvasCursor } from './cursor.js';
 export { PASS_SPACE, RENDER_PASSES, createRenderPipeline } from './pipeline.js';
 export { createCanvasRenderer } from './renderer.js';
 export {

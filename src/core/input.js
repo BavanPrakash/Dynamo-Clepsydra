@@ -110,6 +110,10 @@ export function createInputController(bindings = INPUT_BINDINGS) {
     }
   }
 
+  function handlePointerLeave() {
+    pointer.inside = false;
+  }
+
   function isKeyDown(code) {
     return keysDown.has(code);
   }
@@ -192,6 +196,7 @@ export function createInputController(bindings = INPUT_BINDINGS) {
     handlePointerMove,
     handlePointerDown,
     handlePointerUp,
+    handlePointerLeave,
     isKeyDown,
     wasKeyPressed,
     wasKeyReleased,
@@ -215,11 +220,18 @@ export function bindBrowserInput({
   targetWindow = globalThis.window,
   canvas,
   controller,
-  config = GAME_CONFIG
+  config = GAME_CONFIG,
+  onPointerUpdate = null
 }) {
   if (!targetWindow || !canvas || !controller) {
     return () => {};
   }
+
+  const notifyPointerUpdate = () => {
+    if (typeof onPointerUpdate === 'function') {
+      onPointerUpdate(controller.getPointer());
+    }
+  };
 
   const mapPointer = (event) => {
     const rect = canvas.getBoundingClientRect();
@@ -249,25 +261,35 @@ export function bindBrowserInput({
   const onPointerMove = (event) => {
     const point = mapPointer(event);
     controller.handlePointerMove(point.x, point.y, point.inside);
+    notifyPointerUpdate();
   };
 
   const onPointerDown = (event) => {
     const point = mapPointer(event);
     controller.handlePointerDown(event.button, point.x, point.y, point.inside);
+    notifyPointerUpdate();
   };
 
   const onPointerUp = (event) => {
     const point = mapPointer(event);
     controller.handlePointerUp(event.button, point.x, point.y, point.inside);
+    notifyPointerUpdate();
+  };
+
+  const onPointerLeave = () => {
+    controller.handlePointerLeave?.();
+    notifyPointerUpdate();
   };
 
   const onBlur = () => {
     controller.reset();
+    notifyPointerUpdate();
   };
 
   const onVisibilityChange = () => {
     if (targetWindow.document?.hidden) {
       controller.reset();
+      notifyPointerUpdate();
     }
   };
 
@@ -276,6 +298,8 @@ export function bindBrowserInput({
   targetWindow.addEventListener('blur', onBlur);
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointerleave', onPointerLeave);
+  canvas.addEventListener('pointercancel', onPointerLeave);
   targetWindow.addEventListener('pointerup', onPointerUp);
   targetWindow.document?.addEventListener('visibilitychange', onVisibilityChange);
 
@@ -285,6 +309,8 @@ export function bindBrowserInput({
     targetWindow.removeEventListener('blur', onBlur);
     canvas.removeEventListener('pointermove', onPointerMove);
     canvas.removeEventListener('pointerdown', onPointerDown);
+    canvas.removeEventListener('pointerleave', onPointerLeave);
+    canvas.removeEventListener('pointercancel', onPointerLeave);
     targetWindow.removeEventListener('pointerup', onPointerUp);
     targetWindow.document?.removeEventListener('visibilitychange', onVisibilityChange);
   };

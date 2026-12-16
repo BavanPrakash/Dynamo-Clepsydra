@@ -35,6 +35,7 @@ import {
   createAudioInputHandler,
   createCanvasRenderer,
   createChamberHudLayer,
+  createCursorManager,
   createFlywheelHudLayer,
   createFailureOverlayLayer,
   createGateLayer,
@@ -679,11 +680,22 @@ export function bootstrapGame({
     renderLayers
   });
 
+  const cursorManager = createCursorManager({
+    canvas,
+    state,
+    input,
+    camera,
+    player,
+    events,
+    config: GAME_CONFIG
+  });
+
   const unbindInput = bindBrowserInput({
     targetWindow: win,
     canvas,
     controller: input,
-    config: GAME_CONFIG
+    config: GAME_CONFIG,
+    onPointerUpdate: cursorManager.sync
   });
   const unbindAudioUnlock = audioManager
     ? bindBrowserAudioUnlock({
@@ -847,7 +859,8 @@ export function bootstrapGame({
     onMenuInput: onMenuInput ?? (menuController ? menuController.handleMenuInput : null),
     onPausedInput: pauseMenu ? pauseMenu.handlePausedInput : null,
     onTerminalInput: terminalOverlays ? terminalOverlays.handleTerminalInput : null,
-    onAudioInput
+    onAudioInput,
+    onCursorSync: cursorManager.sync
   });
 
   const setWorldLayout = (nextLayout) => {
@@ -995,6 +1008,7 @@ export function bootstrapGame({
     offMenuProgReset();
     unbindInput();
     unbindAudioUnlock();
+    cursorManager.destroy();
     torqueEffectsLayer?.destroy?.();
     torqueHudLayer?.destroy?.();
     audioHudLayer?.destroy?.();
@@ -1042,6 +1056,7 @@ export function bootstrapGame({
     progression: progressionSystem,
     progressionStorage,
     menu: menuController,
+    cursor: cursorManager,
     restart: game.restart,
     destroy,
     getSystemOrder: () => Object.freeze(engineSystems.map((system) => system.name))
