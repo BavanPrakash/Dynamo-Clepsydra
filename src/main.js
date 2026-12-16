@@ -765,7 +765,49 @@ export function bootstrapGame({
     extraSystems: [...controllerResetList, ...extraSystems]
   });
 
-  const game = createGame({
+  let levelLoader = null;
+  let game = null;
+
+  const advanceToNextChamber = () => {
+    if (!levelLoader || !game) {
+      return false;
+    }
+    const prog = progressionSystem?.getSnapshot?.() ?? state.getSnapshot().progression;
+    const current = prog?.currentLevel ?? 1;
+    const nextLevelNumber = current + 1;
+    const total = prog?.totalLevels ?? GAME_CONFIG.totalLevels;
+    if (nextLevelNumber > total || !levelLoader.hasLevel(nextLevelNumber)) {
+      return false;
+    }
+    if (progressionSystem && !progressionSystem.canSelectLevel(nextLevelNumber)) {
+      return false;
+    }
+    pauseMenu?.reset?.({ state, events });
+    terminalOverlays?.reset?.({ state, events });
+    const loaded = levelLoader.loadLevel(nextLevelNumber, {
+      enforceProgression: true,
+      start: true,
+      startLoop: game.isLoopRunning()
+    });
+    return Boolean(loaded);
+  };
+
+  const returnToMainMenu = () => {
+    if (!menuController || !game) {
+      return false;
+    }
+    pauseMenu?.reset?.({ state, events });
+    terminalOverlays?.reset?.({ state, events });
+    torqueAudioController?.reset?.({ state, events });
+    audioManager?.stopAll?.(0.02);
+    menuController.reset({ state, events });
+    game.enterMenu({ startLoop: game.isLoopRunning() });
+    menuController.syncSlice({ state, events });
+    game.render(0);
+    return true;
+  };
+
+  game = createGame({
     config: GAME_CONFIG,
     events,
     state,
@@ -773,6 +815,8 @@ export function bootstrapGame({
     systems: engineSystems,
     renderer,
     onRestart,
+    onNextLevel: advanceToNextChamber,
+    onMainMenu: menuController ? returnToMainMenu : null,
     onMenuInput: onMenuInput ?? (menuController ? menuController.handleMenuInput : null),
     onPausedInput: pauseMenu ? pauseMenu.handlePausedInput : null,
     onTerminalInput: terminalOverlays ? terminalOverlays.handleTerminalInput : null
@@ -837,7 +881,7 @@ export function bootstrapGame({
       : [defaultBootstrapLevel, ...levels]
     : [defaultBootstrapLevel];
 
-  const levelLoader = createLevelLoader({
+  levelLoader = createLevelLoader({
     levels: registeredLevelList,
     initialLevelNumber: 1,
     totalLevels: GAME_CONFIG.totalLevels,

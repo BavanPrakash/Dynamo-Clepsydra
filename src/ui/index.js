@@ -51,6 +51,7 @@ export {
   getTerminalOverlayLayout,
   hitTestTerminalOverlayButton,
   isPuzzleTerminalState,
+  resolveTerminalOverlayContext,
   MENU_BUTTON_IDS,
   MENU_CONTROL_ENTRIES,
   MENU_LEVEL_STATUS,

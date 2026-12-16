@@ -49,6 +49,8 @@ export function createGame({
   scheduler,
   loop,
   onRestart = null,
+  onNextLevel = null,
+  onMainMenu = null,
   onMenuInput = null,
   onPausedInput = null,
   onTerminalInput = null,
@@ -117,7 +119,13 @@ export function createGame({
 
     if (isTerminal) {
       if (typeof onTerminalInput === 'function') {
-        return onTerminalInput(context, { restart }) ?? 'terminal-blocked';
+        return (
+          onTerminalInput(context, {
+            restart,
+            nextLevel: typeof onNextLevel === 'function' ? onNextLevel : null,
+            mainMenu: typeof onMainMenu === 'function' ? onMainMenu : null
+          }) ?? 'terminal-blocked'
+        );
       }
       return 'terminal-blocked';
     }
@@ -133,7 +141,11 @@ export function createGame({
       }
     }
     if (state.getMode() === GAME_MODES.PAUSED && typeof onPausedInput === 'function') {
-      return onPausedInput(context, { resume, restart });
+      return onPausedInput(context, {
+        resume,
+        restart,
+        mainMenu: typeof onMainMenu === 'function' ? onMainMenu : null
+      });
     }
     return null;
   }
@@ -151,6 +163,8 @@ export function createGame({
       lifecycleAction !== 'restarted' &&
       lifecycleAction !== 'ui-resumed' &&
       lifecycleAction !== 'ui-restarted' &&
+      lifecycleAction !== 'ui-main-menu' &&
+      lifecycleAction !== 'ui-next-level' &&
       lifecycleAction !== 'terminal-blocked' &&
       state.getMode() === GAME_MODES.RUNNING
     ) {
@@ -230,7 +244,11 @@ export function createGame({
     state.setMode(GAME_MODES.PAUSED);
     input.reset();
     if (typeof onPausedInput === 'function') {
-      onPausedInput(context, { resume, restart });
+      onPausedInput(context, {
+        resume,
+        restart,
+        mainMenu: typeof onMainMenu === 'function' ? onMainMenu : null
+      });
     }
     events.emit('game:paused', { mode: state.getMode() });
     render(0);

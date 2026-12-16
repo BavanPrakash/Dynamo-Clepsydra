@@ -4,7 +4,8 @@ import { drawIndustrialPanel } from './primitives.js';
 
 export const PAUSE_BUTTON_IDS = Object.freeze({
   RESUME: 'resume',
-  RESTART: 'restart'
+  RESTART: 'restart',
+  MAIN_MENU: 'mainMenu'
 });
 
 export const PAUSE_CONTROL_HINTS = Object.freeze([
@@ -24,7 +25,7 @@ export function getPauseOverlayLayout(
   canvasHeight = GAME_CONFIG.canvasHeight
 ) {
   const width = 396;
-  const height = 304;
+  const height = 348;
   const x = Math.round((canvasWidth - width) * 0.5);
   const y = Math.round((canvasHeight - height) * 0.5);
 
@@ -50,6 +51,15 @@ export function getPauseOverlayLayout(
       y: y + 96,
       width: btnWidth,
       height: btnHeight
+    }),
+    Object.freeze({
+      id: PAUSE_BUTTON_IDS.MAIN_MENU,
+      label: 'MAIN MENU',
+      shortcut: 'TITLE',
+      x: btnX,
+      y: y + 140,
+      width: btnWidth,
+      height: btnHeight
     })
   ]);
 
@@ -60,9 +70,9 @@ export function getPauseOverlayLayout(
     headingY: y + 26,
     dividerY1: y + 42,
     buttons,
-    dividerY2: y + 146,
-    controlsHeaderY: y + 164,
-    controlsStartY: y + 186,
+    dividerY2: y + 190,
+    controlsHeaderY: y + 208,
+    controlsStartY: y + 230,
     controlRowHeight: 20
   });
 }
@@ -101,7 +111,7 @@ export function createPauseMenuController({ config = GAME_CONFIG } = {}) {
     syncHoverSlice(ctx?.state, null);
   }
 
-  function handlePausedInput(ctx, { resume, restart } = {}) {
+  function handlePausedInput(ctx, { resume, restart, mainMenu } = {}) {
     const input = ctx?.input;
     const state = ctx?.state;
     const pointer = input?.getPointer?.();
@@ -122,6 +132,10 @@ export function createPauseMenuController({ config = GAME_CONFIG } = {}) {
       if (hoveredButtonId === PAUSE_BUTTON_IDS.RESTART && typeof restart === 'function') {
         restart();
         return 'ui-restarted';
+      }
+      if (hoveredButtonId === PAUSE_BUTTON_IDS.MAIN_MENU && typeof mainMenu === 'function') {
+        mainMenu();
+        return 'ui-main-menu';
       }
     }
 
