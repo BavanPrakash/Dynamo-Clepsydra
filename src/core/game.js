@@ -54,11 +54,17 @@ export function createGame({
   onMenuInput = null,
   onPausedInput = null,
   onTerminalInput = null,
+  onAudioInput = null,
   isTerminalState = defaultIsTerminalState
 } = {}) {
   validateSystems(systems);
 
   const registeredSystems = [...systems];
+  const resolvedAudioInput =
+    typeof onAudioInput === 'function'
+      ? onAudioInput
+      : registeredSystems.find((system) => typeof system?.handleAudioInput === 'function')
+          ?.handleAudioInput ?? null;
   const context = Object.freeze({ config, state, events, input });
 
   let initialized = false;
@@ -95,6 +101,13 @@ export function createGame({
   }
 
   function handleLifecycleInput() {
+    if (resolvedAudioInput) {
+      const audioAction = resolvedAudioInput(context);
+      if (audioAction === 'audio-toggled-pointer') {
+        return 'audio-toggled-pointer';
+      }
+    }
+
     const mode = state.getMode();
     if (mode === GAME_MODES.MENU) {
       if (typeof onMenuInput === 'function') {
@@ -166,6 +179,7 @@ export function createGame({
       lifecycleAction !== 'ui-main-menu' &&
       lifecycleAction !== 'ui-next-level' &&
       lifecycleAction !== 'terminal-blocked' &&
+      lifecycleAction !== 'audio-toggled-pointer' &&
       state.getMode() === GAME_MODES.RUNNING
     ) {
       state.advanceTime(dt);

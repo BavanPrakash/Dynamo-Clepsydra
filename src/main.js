@@ -32,6 +32,7 @@ import {
   DEFAULT_WORLD_LAYOUT,
   UI_LAYER,
   createAudioHudLayer,
+  createAudioInputHandler,
   createCanvasRenderer,
   createChamberHudLayer,
   createFlywheelHudLayer,
@@ -625,7 +626,7 @@ export function bootstrapGame({
   if (audioHudLayer) {
     pipeline.register('ui', audioHudLayer, {
       id: 'ui-audio-hud',
-      order: 22
+      order: 55
     });
   }
 
@@ -829,6 +830,10 @@ export function bootstrapGame({
     return true;
   };
 
+  const onAudioInput = audioManager
+    ? createAudioInputHandler({ audio: audioManager, config: GAME_CONFIG })
+    : null;
+
   game = createGame({
     config: GAME_CONFIG,
     events,
@@ -841,7 +846,8 @@ export function bootstrapGame({
     onMainMenu: menuController ? returnToMainMenu : null,
     onMenuInput: onMenuInput ?? (menuController ? menuController.handleMenuInput : null),
     onPausedInput: pauseMenu ? pauseMenu.handlePausedInput : null,
-    onTerminalInput: terminalOverlays ? terminalOverlays.handleTerminalInput : null
+    onTerminalInput: terminalOverlays ? terminalOverlays.handleTerminalInput : null,
+    onAudioInput
   });
 
   const setWorldLayout = (nextLayout) => {
@@ -999,6 +1005,7 @@ export function bootstrapGame({
 
   win.addEventListener?.('beforeunload', destroy, { once: true });
 
+  audioManager?.syncState?.(state);
   game.init();
   if (startInMenu) {
     game.enterMenu();

@@ -1,5 +1,6 @@
 import { GAME_CONFIG } from '../../core/config.js';
 import { GAME_MODES } from '../../core/state.js';
+import { drawAudioMuteBadge, getMenuAudioHudLayout } from './audio.js';
 import { drawIndustrialPanel, drawRoundedRectPath, truncateTextToWidth } from './primitives.js';
 
 export const MENU_SCREENS = Object.freeze({
@@ -914,10 +915,7 @@ export function createMenuOverlayLayer() {
         ctx.fillStyle = palette.ui.muted;
         ctx.fillText('UP / DOWN SELECT   •   ENTER OR CLICK TO CONFIRM', panel.x + panel.width * 0.5, layout.footerY);
       }
-      return;
-    }
-
-    if (layout.screen === MENU_SCREENS.LEVEL_SELECT) {
+    } else if (layout.screen === MENU_SCREENS.LEVEL_SELECT) {
       if (typeof ctx.fillText === 'function') {
         const cx = panel.x + panel.width * 0.5;
         ctx.textAlign = 'center';
@@ -951,56 +949,65 @@ export function createMenuOverlayLayer() {
           });
         }
       }
-      return;
-    }
-
-    // CONTROLS screen
-    if (typeof ctx.fillText === 'function') {
-      const cx = panel.x + panel.width * 0.5;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = `700 18px ${fontFamily}`;
-      ctx.fillStyle = palette.ui.parchment;
-      ctx.fillText('CONTROLS', cx, layout.headingY);
-
-      ctx.font = `600 10.5px ${fontFamily}`;
-      ctx.fillStyle = palette.water.cyanGlow;
-      ctx.fillText('CLEPSYDRA CHAMBER OPERATIONS', cx, layout.subHeadingY);
-    }
-
-    drawAccentDivider(ctx, panel.x + 36, panel.x + panel.width - 36, layout.dividerY, palette);
-
-    if (typeof ctx.fillText === 'function') {
-      const leftX = panel.x + 56;
-      const rightX = panel.x + panel.width - 56;
-      for (let i = 0; i < MENU_CONTROL_ENTRIES.length; i += 1) {
-        const entry = MENU_CONTROL_ENTRIES[i];
-        const rowY = layout.rowsStartY + i * layout.rowHeight;
-
-        ctx.strokeStyle = 'rgba(46, 56, 69, 0.35)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(leftX, rowY + layout.rowHeight * 0.45);
-        ctx.lineTo(rightX, rowY + layout.rowHeight * 0.45);
-        ctx.stroke();
-
+    } else {
+      // CONTROLS screen
+      if (typeof ctx.fillText === 'function') {
+        const cx = panel.x + panel.width * 0.5;
+        ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.textAlign = 'left';
-        ctx.font = `700 12px ${fontFamily}`;
-        ctx.fillStyle = palette.metal.brassBright;
-        ctx.fillText(entry.keys, leftX, rowY);
-
-        ctx.textAlign = 'right';
-        ctx.font = `500 12px ${fontFamily}`;
+        ctx.font = `700 18px ${fontFamily}`;
         ctx.fillStyle = palette.ui.parchment;
-        ctx.fillText(entry.action, rightX, rowY);
+        ctx.fillText('CONTROLS', cx, layout.headingY);
+
+        ctx.font = `600 10.5px ${fontFamily}`;
+        ctx.fillStyle = palette.water.cyanGlow;
+        ctx.fillText('CLEPSYDRA CHAMBER OPERATIONS', cx, layout.subHeadingY);
+      }
+
+      drawAccentDivider(ctx, panel.x + 36, panel.x + panel.width - 36, layout.dividerY, palette);
+
+      if (typeof ctx.fillText === 'function') {
+        const leftX = panel.x + 56;
+        const rightX = panel.x + panel.width - 56;
+        for (let i = 0; i < MENU_CONTROL_ENTRIES.length; i += 1) {
+          const entry = MENU_CONTROL_ENTRIES[i];
+          const rowY = layout.rowsStartY + i * layout.rowHeight;
+
+          ctx.strokeStyle = 'rgba(46, 56, 69, 0.35)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(leftX, rowY + layout.rowHeight * 0.45);
+          ctx.lineTo(rightX, rowY + layout.rowHeight * 0.45);
+          ctx.stroke();
+
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'left';
+          ctx.font = `700 12px ${fontFamily}`;
+          ctx.fillStyle = palette.metal.brassBright;
+          ctx.fillText(entry.keys, leftX, rowY);
+
+          ctx.textAlign = 'right';
+          ctx.font = `500 12px ${fontFamily}`;
+          ctx.fillStyle = palette.ui.parchment;
+          ctx.fillText(entry.action, rightX, rowY);
+        }
+      }
+
+      for (let i = 0; i < buttons.length; i += 1) {
+        const btn = buttons[i];
+        drawActionButton(ctx, btn, {
+          highlighted: btn.id === activeHighlightId,
+          palette
+        });
       }
     }
 
-    for (let i = 0; i < buttons.length; i += 1) {
-      const btn = buttons[i];
-      drawActionButton(ctx, btn, {
-        highlighted: btn.id === activeHighlightId,
+    const audio = state?.systems?.audio;
+    if (audio?.enabled) {
+      drawAudioMuteBadge({
+        ctx,
+        audio,
+        layout: getMenuAudioHudLayout(config),
         palette
       });
     }

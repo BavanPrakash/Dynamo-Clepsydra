@@ -29,7 +29,16 @@ import {
   createTorqueHudLayer,
   getTorqueHudLayout
 } from './torque.js';
-import { createAudioHudLayer, getAudioHudLayout, hitTestAudioToggleButton } from './audio.js';
+import {
+  createAudioHudLayer,
+  createAudioInputHandler,
+  drawAudioMuteBadge,
+  getAudioHudLayout,
+  getMenuAudioHudLayout,
+  handleAudioToggleInput,
+  hitTestAudioToggleButton,
+  hitTestMenuAudioToggleButton
+} from './audio.js';
 import {
   createChamberHudLayer,
   formatChamberLabel,
@@ -92,8 +101,13 @@ export {
   createTorqueHudLayer,
   getTorqueHudLayout,
   createAudioHudLayer,
+  createAudioInputHandler,
+  drawAudioMuteBadge,
   getAudioHudLayout,
+  getMenuAudioHudLayout,
+  handleAudioToggleInput,
   hitTestAudioToggleButton,
+  hitTestMenuAudioToggleButton,
   createChamberHudLayer,
   formatChamberLabel,
   getChamberHudLayout,

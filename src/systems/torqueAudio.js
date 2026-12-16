@@ -1,5 +1,5 @@
 import { GAME_CONFIG } from '../core/config.js';
-import { hitTestAudioToggleButton } from '../ui/layers/audio.js';
+import { handleAudioToggleInput } from '../ui/layers/audio.js';
 
 /**
  * Procedural audio feedback controller for the Backspin Torque System.
@@ -226,20 +226,13 @@ export function createTorqueAudioController({
     bindEventListeners(resolveEvents(ctx));
   }
 
+  function handleAudioInput(ctx) {
+    lastContext = ctx ?? lastContext;
+    return handleAudioToggleInput(ctx, audio, GAME_CONFIG);
+  }
+
   function update(dt, ctx) {
     lastContext = ctx ?? null;
-    const input = ctx?.input;
-    const muteAction = GAME_CONFIG.audio?.muteAction ?? 'toggleMute';
-
-    if (input?.wasActionPressed?.(muteAction)) {
-      audio?.toggleMuted?.();
-    } else if (input?.wasPointerPressed?.(0)) {
-      const pointer = input.getPointer?.();
-      if (pointer?.inside && hitTestAudioToggleButton(pointer.x, pointer.y, GAME_CONFIG)) {
-        audio?.toggleMuted?.();
-      }
-    }
-
     audio?.syncState?.(ctx?.state);
   }
 
@@ -273,6 +266,7 @@ export function createTorqueAudioController({
   return Object.freeze({
     name: 'torqueAudio',
     init,
+    handleAudioInput,
     update,
     reset,
     destroy,
