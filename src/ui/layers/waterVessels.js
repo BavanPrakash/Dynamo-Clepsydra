@@ -1,18 +1,31 @@
 import { WATER_VESSEL_CONFIG } from '../../core/config.js';
+import { drawRoundedRectPath, truncateTextToWidth } from './primitives.js';
 
-function drawRoundedRectPath(ctx, x, y, width, height, radius) {
-  const r = Math.min(radius, width * 0.5, height * 0.5);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + width - r, y);
-  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
-  ctx.lineTo(x + width, y + height - r);
-  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
-  ctx.lineTo(x + r, y + height);
-  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+/**
+ * Formats a vessel's authoritative current/target water level as a compact readout string.
+ */
+export function formatVesselReadout(vessel) {
+  const current = Math.round(vessel?.currentLevel ?? 0);
+  const target = Math.round(vessel?.targetLevel ?? 0);
+  return `${current} / ${target}`;
+}
+
+function traceMeniscusCurve(ctx, startX, width, surfaceY, wave, useWave, moveToStart = false) {
+  if (moveToStart) {
+    ctx.moveTo(startX, surfaceY);
+  } else {
+    ctx.lineTo(startX, surfaceY);
+  }
+  if (useWave) {
+    const midX = startX + width * 0.5;
+    ctx.quadraticCurveTo(midX, surfaceY + wave, startX + width, surfaceY - wave * 0.5);
+  } else {
+    ctx.lineTo(startX + width, surfaceY);
+  }
 }
 
 /**
@@ -76,7 +89,7 @@ export function createWaterVesselLayer(options = {}) {
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      // 4. Recessed glass/basin cavity and water fill.
+      // 4. Recessed glass/basin cavity, animated meniscus fill, and matched crest stroke.
       const pad = 7;
       const innerX = left + pad;
       const innerY = top + pad;
@@ -87,17 +100,21 @@ export function createWaterVesselLayer(options = {}) {
       ctx.fillStyle = '#070b10';
       ctx.fill();
 
-      const fillRatio = Math.max(0, Math.min(1, (vessel.fillPercentage ?? 0) / 100));
+      const fillRatio = clamp((vessel.fillPercentage ?? 0) / 100, 0, 1);
       const waterH = innerH * fillRatio;
+      const bottomY = innerY + innerH;
+      const waterTop = bottomY - waterH;
+      const crestY = clamp(waterTop, innerY + 0.8, bottomY - 0.8);
+      const useWave = enabled && fillRatio > 0.01 && fillRatio < 0.99;
+      const wave = useWave ? Math.sin(t * waveSpeed + i * 1.3) * waveAmplitude : 0;
+
+      ctx.save();
+      drawRoundedRectPath(ctx, innerX, innerY, innerW, innerH, 3);
+      ctx.clip();
+
       if (waterH > 0.5) {
-        const waterTop = innerY + innerH - waterH;
-
-        ctx.save();
-        drawRoundedRectPath(ctx, innerX, innerY, innerW, innerH, 3);
-        ctx.clip();
-
         if (enabled) {
-          const grad = ctx.createLinearGradient(0, waterTop, 0, innerY + innerH);
+          const grad = ctx.createLinearGradient(0, waterTop, 0, bottomY);
           grad.addColorStop(0, palette.water.cyanGlow);
           grad.addColorStop(0.22, palette.water.mid);
           grad.addColorStop(1, palette.water.deep);
@@ -106,38 +123,31 @@ export function createWaterVesselLayer(options = {}) {
           ctx.fillStyle = '#1b2836';
         }
 
-        // Animated water surface meniscus when enabled.
         ctx.beginPath();
-        ctx.moveTo(innerX, innerY + innerH);
-        ctx.lineTo(innerX, waterTop);
-        if (enabled && fillRatio < 0.99) {
-          const midX = innerX + innerW * 0.5;
-          const wave = Math.sin(t * waveSpeed + i * 1.3) * waveAmplitude;
-          ctx.quadraticCurveTo(midX, waterTop + wave, innerX + innerW, waterTop - wave * 0.5);
-        } else {
-          ctx.lineTo(innerX + innerW, waterTop);
-        }
-        ctx.lineTo(innerX + innerW, innerY + innerH);
+        ctx.moveTo(innerX, bottomY);
+        traceMeniscusCurve(ctx, innerX, innerW, waterTop, wave, useWave, false);
+        ctx.lineTo(innerX + innerW, bottomY);
         ctx.closePath();
         ctx.fill();
-
-        // Bright water surface crest line.
-        ctx.strokeStyle = enabled
-          ? synchronized
-            ? '#b6fbff'
-            : palette.water.cyanGlow
-          : '#384c60';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(innerX, waterTop);
-        ctx.lineTo(innerX + innerW, waterTop);
-        ctx.stroke();
-
-        ctx.restore();
       }
 
+      // Visible crest stroke following the exact meniscus curve at every fill level including min & max.
+      ctx.strokeStyle = !enabled
+        ? '#384c60'
+        : synchronized
+          ? '#b6fbff'
+          : waterH <= 0.5
+            ? 'rgba(44, 230, 255, 0.52)'
+            : palette.water.cyanGlow;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      traceMeniscusCurve(ctx, innerX, innerW, crestY, wave, useWave, true);
+      ctx.stroke();
+
+      ctx.restore();
+
       // 5. Target-level sight line & brass gauge pointers.
-      const targetRatio = Math.max(0, Math.min(1, (vessel.targetPercentage ?? 50) / 100));
+      const targetRatio = clamp((vessel.targetPercentage ?? 50) / 100, 0, 1);
       const targetY = Math.round(innerY + innerH * (1 - targetRatio)) + 0.5;
 
       ctx.strokeStyle = !enabled
@@ -181,13 +191,52 @@ export function createWaterVesselLayer(options = {}) {
       ctx.arc(vessel.x, top + 3.5, 2.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Disabled crosshatch / dim label indicator.
+      // 7. Disabled OFFLINE indicator centered inside cavity.
       if (!enabled && typeof ctx.fillText === 'function') {
         ctx.font = '700 8.5px "Segoe UI", system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = 'rgba(139, 148, 158, 0.78)';
         ctx.fillText('OFFLINE', vessel.x, vessel.y);
+      }
+
+      // 8. Compact numeric CURRENT / TARGET gauge plaque seated along lower vessel rim.
+      const plaqueW = Math.max(w, 56);
+      const plaqueH = 14;
+      const plaqueX = vessel.x - plaqueW * 0.5;
+      const plaqueY = top + h - 1;
+
+      drawRoundedRectPath(ctx, plaqueX, plaqueY, plaqueW, plaqueH, 3);
+      ctx.fillStyle = !enabled
+        ? 'rgba(12, 16, 22, 0.88)'
+        : synchronized
+          ? 'rgba(12, 34, 46, 0.94)'
+          : 'rgba(10, 14, 20, 0.94)';
+      ctx.fill();
+
+      ctx.strokeStyle = !enabled
+        ? '#394352'
+        : synchronized
+          ? palette.water.cyanGlow
+          : palette.metal.brassDim;
+      ctx.lineWidth = synchronized ? 1.3 : 1.1;
+      ctx.stroke();
+
+      if (typeof ctx.fillText === 'function') {
+        const readout = formatVesselReadout(vessel);
+        const fontFamily = palette.ui?.fontFamily ?? '"Segoe UI", system-ui, sans-serif';
+        ctx.font = `700 9px ${fontFamily}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = !enabled
+          ? palette.ui.muted
+          : synchronized
+            ? palette.ui.solvedLabel
+            : palette.ui.parchment;
+        const safeReadout = truncateTextToWidth(ctx, readout, plaqueW - 6, {
+          approxCharWidth: 5.2
+        });
+        ctx.fillText(safeReadout, vessel.x, plaqueY + plaqueH * 0.5 + 0.5);
       }
     }
   };

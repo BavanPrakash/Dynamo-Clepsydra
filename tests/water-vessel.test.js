@@ -8,8 +8,9 @@ import {
   createGame
 } from '../src/core/index.js';
 import { createWaterVessel } from '../src/entities/index.js';
+import { CAMPAIGN_LEVELS } from '../src/levels/index.js';
 import { createWaterVesselSystem } from '../src/systems/index.js';
-import { createCanvasRenderer, createWaterVesselLayer } from '../src/ui/index.js';
+import { PALETTE, createCanvasRenderer, createWaterVesselLayer, formatVesselReadout } from '../src/ui/index.js';
 
 function createMockCanvas(width = 960, height = 540) {
   const texts = [];
@@ -292,6 +293,197 @@ test('WaterVesselLayer renders active, synchronized, and disabled vessels from r
   assert.ok(ops.includes('fill'));
   assert.ok(ops.includes('stroke'));
   assert.ok(texts.some((t) => t.text === 'OFFLINE'));
+  assert.ok(texts.some((t) => t.text === '60 / 60'));
+  assert.ok(texts.some((t) => t.text === '30 / 50'));
 
   game.destroy();
+});
+
+test('WaterVesselLayer aligns meniscus fill and crest quadratic curve, keeps crest visible at 0% and 100%, and renders numeric readouts for all 5 levels', () => {
+  const quadEvents = [];
+  const strokeLines = [];
+  const texts = [];
+  let inPath = [];
+  let clipDepth = 0;
+
+  const ctx = {
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    save() {},
+    restore() {
+      if (clipDepth > 0) clipDepth -= 1;
+    },
+    beginPath() {
+      inPath = [];
+    },
+    closePath() {
+      inPath.push({ op: 'closePath' });
+    },
+    moveTo(x, y) {
+      inPath.push({ op: 'moveTo', x, y });
+    },
+    lineTo(x, y) {
+      inPath.push({ op: 'lineTo', x, y });
+    },
+    quadraticCurveTo(cpx, cpy, x, y) {
+      inPath.push({ op: 'quadraticCurveTo', cpx, cpy, x, y });
+    },
+    arc() {},
+    clip() {
+      clipDepth += 1;
+    },
+    fill() {
+      if (clipDepth > 0) {
+        const q = inPath.find((s) => s.op === 'quadraticCurveTo');
+        if (q) quadEvents.push({ pass: 'fill', ...q });
+      }
+    },
+    stroke() {
+      if (clipDepth > 0) {
+        const q = inPath.find((s) => s.op === 'quadraticCurveTo');
+        if (q) quadEvents.push({ pass: 'stroke', ...q });
+        const lines = inPath.filter((s) => s.op === 'lineTo');
+        strokeLines.push({ hasQuad: Boolean(q), lineCount: lines.length, strokeStyle: ctx.strokeStyle });
+      }
+    },
+    fillText(text, x, y) {
+      texts.push({ text: String(text), x, y });
+    },
+    createLinearGradient: () => ({ addColorStop() {} })
+  };
+
+  const layer = createWaterVesselLayer();
+
+  // 1. Mid-fill active vessel: fill and crest stroke must share the exact quadraticCurveTo parameters
+  layer({
+    ctx,
+    palette: PALETTE,
+    elapsedSeconds: 0.45,
+    state: {
+      systems: {
+        waterVessels: {
+          vessels: [
+            {
+              id: 'active-mid',
+              x: 300,
+              y: 200,
+              width: 56,
+              height: 76,
+              currentLevel: 35.4,
+              targetLevel: 50,
+              fillPercentage: 35.4,
+              targetPercentage: 50,
+              enabled: true,
+              synchronized: false
+            }
+          ]
+        }
+      }
+    }
+  });
+
+  const fillQuads = quadEvents.filter((q) => q.pass === 'fill');
+  const strokeQuads = quadEvents.filter((q) => q.pass === 'stroke');
+  assert.equal(fillQuads.length, 1);
+  assert.equal(strokeQuads.length, 1);
+  assert.deepEqual(
+    { cpx: strokeQuads[0].cpx, cpy: strokeQuads[0].cpy, x: strokeQuads[0].x, y: strokeQuads[0].y },
+    { cpx: fillQuads[0].cpx, cpy: fillQuads[0].cpy, x: fillQuads[0].x, y: fillQuads[0].y }
+  );
+  // Conflicting flat straight crest line inside clipped region must be gone
+  assert.equal(strokeLines.every((s) => s.hasQuad), true);
+  assert.equal(texts.some((t) => t.text === '35 / 50'), true);
+
+  // 2. Empty (0%) and Full (100%) vessels still render visible clipped crest strokes + distinct readouts,
+  // and disabled vessel separates OFFLINE (center) from numeric plaque (lower rim) without overlap.
+  quadEvents.length = 0;
+  strokeLines.length = 0;
+  texts.length = 0;
+  layer({
+    ctx,
+    palette: PALETTE,
+    elapsedSeconds: 1.0,
+    state: {
+      systems: {
+        waterVessels: {
+          vessels: [
+            {
+              id: 'empty-v',
+              x: 200,
+              y: 200,
+              width: 56,
+              height: 76,
+              currentLevel: 0,
+              targetLevel: 50,
+              fillPercentage: 0,
+              targetPercentage: 50,
+              enabled: true,
+              synchronized: false
+            },
+            {
+              id: 'full-v',
+              x: 400,
+              y: 200,
+              width: 56,
+              height: 76,
+              currentLevel: 65,
+              targetLevel: 65,
+              fillPercentage: 100,
+              targetPercentage: 100,
+              enabled: true,
+              synchronized: true
+            },
+            {
+              id: 'disabled-v',
+              x: 600,
+              y: 200,
+              width: 56,
+              height: 76,
+              currentLevel: 70,
+              targetLevel: 50,
+              fillPercentage: 70,
+              targetPercentage: 50,
+              enabled: false,
+              synchronized: false
+            }
+          ]
+        }
+      }
+    }
+  });
+
+  // One clipped crest stroke per vessel (empty, full, disabled)
+  assert.equal(strokeLines.length, 3);
+  assert.equal(texts.some((t) => t.text === '0 / 50'), true);
+  assert.equal(texts.some((t) => t.text === '65 / 65'), true);
+  const offlineLabel = texts.find((t) => t.text === 'OFFLINE');
+  const disabledReadout = texts.find((t) => t.text === '70 / 50');
+  assert.ok(offlineLabel && disabledReadout);
+  assert.ok(Math.abs(disabledReadout.y - offlineLabel.y) >= 30);
+
+  // 3. Verify compatibility across all five CAMPAIGN_LEVELS definitions
+  for (const level of CAMPAIGN_LEVELS) {
+    const vesselSys = createWaterVesselSystem({ vessels: level.vessels });
+    texts.length = 0;
+    layer({
+      ctx,
+      palette: PALETTE,
+      elapsedSeconds: 0.25,
+      state: { systems: { waterVessels: vesselSys.getSnapshot() } }
+    });
+    for (const v of vesselSys.getSnapshot().vessels) {
+      const expected = formatVesselReadout(v);
+      assert.equal(
+        texts.some((t) => t.text === expected),
+        true,
+        `Level ${level.number} missing vessel readout "${expected}" for ${v.id}`
+      );
+    }
+  }
 });

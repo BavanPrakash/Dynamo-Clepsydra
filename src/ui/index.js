@@ -29,6 +29,7 @@ export {
   createInteractionPromptLayer,
   createFlywheelHudLayer,
   createWaterVesselLayer,
+  formatVesselReadout,
   createSiphonLayer,
   createGateLayer,
   createObjectiveHudLayer,

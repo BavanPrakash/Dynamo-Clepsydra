@@ -13,7 +13,7 @@ import {
   createInteractionPromptLayer
 } from './interaction.js';
 import { createFlywheelHudLayer } from './flywheel.js';
-import { createWaterVesselLayer } from './waterVessels.js';
+import { createWaterVesselLayer, formatVesselReadout } from './waterVessels.js';
 import { createSiphonLayer } from './siphons.js';
 import { createGateLayer } from './gates.js';
 import { createObjectiveHudLayer } from './objectives.js';
@@ -72,6 +72,7 @@ export {
   createInteractionPromptLayer,
   createFlywheelHudLayer,
   createWaterVesselLayer,
+  formatVesselReadout,
   createSiphonLayer,
   createGateLayer,
   createObjectiveHudLayer,
