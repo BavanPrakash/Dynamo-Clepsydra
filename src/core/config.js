@@ -170,15 +170,145 @@ export const AUDIO_BUSES = Object.freeze({
   AMBIENCE: 'ambience'
 });
 
+export const AUDIO_VOICE_PRIORITIES = Object.freeze({
+  CRITICAL: 100,
+  HAZARD: 95,
+  FLYWHEEL: 85,
+  HYDRAULIC: 70,
+  DEFAULT: 50,
+  AMBIENT_TEXTURE: 20,
+  AMBIENT_DRONE: 10
+});
+
 export const AUDIO_CONFIG = Object.freeze({
   enabled: true,
   masterVolume: 0.55,
-  sfxVolume: 1.0,
-  ambienceVolume: 0.45,
+  sfxVolume: 0.92,
+  ambienceVolume: 0.34,
+  uiVolume: 0.78,
   muted: false,
-  maxConcurrentVoices: 12,
-  maxSustainedVoices: 6,
+  maxConcurrentVoices: 14,
+  maxSustainedVoices: 8,
   muteAction: 'toggleMute'
+});
+
+const LEVEL_1_AMBIENT_PROFILE = Object.freeze({
+  id: 'silent-reservoir',
+  levelNumber: 1,
+  levelId: 'level-1-silent-reservoir',
+  baseFrequency: 54,
+  waveType: 'sine',
+  baseGain: 0.03,
+  modDepthHz: 1.4,
+  modPeriodSeconds: 7.5,
+  textureFrequency: 310,
+  textureQ: 0.9,
+  textureFilterType: 'lowpass',
+  textureGain: 0.02,
+  textureModDepthHz: 18
+});
+
+const LEVEL_2_AMBIENT_PROFILE = Object.freeze({
+  id: 'silted-siphon',
+  levelNumber: 2,
+  levelId: 'level-2-silted-siphon',
+  baseFrequency: 49,
+  waveType: 'sine',
+  baseGain: 0.034,
+  modDepthHz: 1.8,
+  modPeriodSeconds: 6.4,
+  textureFrequency: 430,
+  textureQ: 1.8,
+  textureFilterType: 'bandpass',
+  textureGain: 0.022,
+  textureModDepthHz: 26
+});
+
+const LEVEL_3_AMBIENT_PROFILE = Object.freeze({
+  id: 'counterweight-vault',
+  levelNumber: 3,
+  levelId: 'level-3-counterweight-vault',
+  baseFrequency: 46,
+  waveType: 'triangle',
+  baseGain: 0.03,
+  modDepthHz: 1.5,
+  modPeriodSeconds: 8.2,
+  textureFrequency: 255,
+  textureQ: 1.5,
+  textureFilterType: 'bandpass',
+  textureGain: 0.021,
+  textureModDepthHz: 20
+});
+
+const LEVEL_4_AMBIENT_PROFILE = Object.freeze({
+  id: 'backspin-foundry',
+  levelNumber: 4,
+  levelId: 'level-4-backspin-foundry',
+  baseFrequency: 42,
+  waveType: 'triangle',
+  baseGain: 0.036,
+  modDepthHz: 2.2,
+  modPeriodSeconds: 5.5,
+  textureFrequency: 205,
+  textureQ: 2.1,
+  textureFilterType: 'bandpass',
+  textureGain: 0.024,
+  textureModDepthHz: 24
+});
+
+const LEVEL_5_AMBIENT_PROFILE = Object.freeze({
+  id: 'heart-of-dynamo',
+  levelNumber: 5,
+  levelId: 'level-5-heart-of-dynamo',
+  baseFrequency: 58,
+  waveType: 'triangle',
+  baseGain: 0.038,
+  modDepthHz: 2.5,
+  modPeriodSeconds: 4.8,
+  textureFrequency: 510,
+  textureQ: 2.3,
+  textureFilterType: 'bandpass',
+  textureGain: 0.024,
+  textureModDepthHz: 32
+});
+
+const DEFAULT_CHAMBER_AMBIENT_PROFILE = Object.freeze({
+  id: 'default-chamber',
+  levelNumber: 0,
+  levelId: 'default',
+  baseFrequency: 52,
+  waveType: 'sine',
+  baseGain: 0.028,
+  modDepthHz: 1.4,
+  modPeriodSeconds: 7.5,
+  textureFrequency: 280,
+  textureQ: 1.0,
+  textureFilterType: 'lowpass',
+  textureGain: 0.016,
+  textureModDepthHz: 16
+});
+
+export const CHAMBER_AMBIENT_PROFILES = Object.freeze({
+  default: DEFAULT_CHAMBER_AMBIENT_PROFILE,
+  byLevelNumber: Object.freeze({
+    1: LEVEL_1_AMBIENT_PROFILE,
+    2: LEVEL_2_AMBIENT_PROFILE,
+    3: LEVEL_3_AMBIENT_PROFILE,
+    4: LEVEL_4_AMBIENT_PROFILE,
+    5: LEVEL_5_AMBIENT_PROFILE
+  }),
+  byLevelId: Object.freeze({
+    'level-1-silent-reservoir': LEVEL_1_AMBIENT_PROFILE,
+    'level-2-silted-siphon': LEVEL_2_AMBIENT_PROFILE,
+    'level-3-counterweight-vault': LEVEL_3_AMBIENT_PROFILE,
+    'level-4-backspin-foundry': LEVEL_4_AMBIENT_PROFILE,
+    'level-5-heart-of-dynamo': LEVEL_5_AMBIENT_PROFILE,
+    'silent-reservoir': LEVEL_1_AMBIENT_PROFILE,
+    'silted-siphon': LEVEL_2_AMBIENT_PROFILE,
+    'counterweight-vault': LEVEL_3_AMBIENT_PROFILE,
+    'backspin-foundry': LEVEL_4_AMBIENT_PROFILE,
+    'heart-of-dynamo': LEVEL_5_AMBIENT_PROFILE
+  })
 });
 
 export const GAME_CONFIG = Object.freeze({

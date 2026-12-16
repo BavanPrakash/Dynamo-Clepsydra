@@ -105,7 +105,7 @@ export function createTorqueAudioController({
       endFrequency: 42,
       type: 'triangle',
       duration: 0.19,
-      gain: 0.22,
+      gain: 0.17,
       attackSeconds: 0.008,
       tag: 'torque-spike'
     });
@@ -114,7 +114,7 @@ export function createTorqueAudioController({
       endFrequency: 176,
       type: 'sine',
       duration: 0.15,
-      gain: 0.1,
+      gain: 0.08,
       attackSeconds: 0.008,
       tag: 'torque-spike'
     });
@@ -123,7 +123,7 @@ export function createTorqueAudioController({
       q: 3.0,
       filterType: 'bandpass',
       duration: 0.14,
-      gain: 0.11,
+      gain: 0.09,
       attackSeconds: 0.006,
       tag: 'torque-spike'
     });
@@ -149,7 +149,7 @@ export function createTorqueAudioController({
       endFrequency: 147,
       type: 'sine',
       duration: 0.26,
-      gain: 0.085,
+      gain: 0.07,
       attackSeconds: 0.02,
       tag: 'torque-recovery'
     });
@@ -158,7 +158,7 @@ export function createTorqueAudioController({
       endFrequency: 82,
       type: 'triangle',
       duration: 0.24,
-      gain: 0.055,
+      gain: 0.045,
       attackSeconds: 0.025,
       tag: 'torque-recovery'
     });

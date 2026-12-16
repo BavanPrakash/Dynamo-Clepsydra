@@ -29,4 +29,11 @@ export { createTorqueAudioController } from './torqueAudio.js';
 export { createGameplayAudioController } from './gameplayAudio.js';
 export { createHazardAudioController } from './hazardAudio.js';
 export { createUiAudioController } from './uiAudio.js';
+export {
+  AMBIENT_DRONE_VOICE_ID,
+  AMBIENT_TEXTURE_VOICE_ID,
+  AMBIENT_TAG,
+  resolveChamberAmbientProfile,
+  createAmbientAudioController
+} from './ambientAudio.js';
 export { createProgressionSystem } from './progression.js';

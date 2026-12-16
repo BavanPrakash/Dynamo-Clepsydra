@@ -1,4 +1,4 @@
-import { AUDIO_BUSES, AUDIO_CONFIG } from './config.js';
+import { AUDIO_BUSES, AUDIO_CONFIG, AUDIO_VOICE_PRIORITIES } from './config.js';
 
 const VALID_BUSES = new Set([AUDIO_BUSES.SFX, AUDIO_BUSES.AMBIENCE]);
 const VALID_SUSTAINED_SOURCES = new Set(['oscillator', 'noise']);
@@ -45,21 +45,47 @@ function rampAudioParamSafe(param, value, endTime, exponential = false) {
   if (!param || typeof value !== 'number' || !Number.isFinite(value)) {
     return;
   }
+  const safeEndTime = typeof endTime === 'number' && Number.isFinite(endTime) ? Math.max(0, endTime) : null;
   if (
     exponential &&
     typeof param.exponentialRampToValueAtTime === 'function' &&
-    typeof endTime === 'number' &&
-    Number.isFinite(endTime)
+    safeEndTime !== null
   ) {
-    param.exponentialRampToValueAtTime(Math.max(1e-4, value), endTime);
+    param.exponentialRampToValueAtTime(Math.max(1e-4, value), safeEndTime);
   } else if (
     typeof param.linearRampToValueAtTime === 'function' &&
-    typeof endTime === 'number' &&
-    Number.isFinite(endTime)
+    safeEndTime !== null
   ) {
-    param.linearRampToValueAtTime(value, endTime);
+    param.linearRampToValueAtTime(value, safeEndTime);
   } else {
     param.value = value;
+  }
+}
+
+function transitionAudioParamSafe(param, targetValue, now, rampSeconds = 0.02) {
+  if (!param || typeof targetValue !== 'number' || !Number.isFinite(targetValue)) {
+    return;
+  }
+  const safeNow = typeof now === 'number' && Number.isFinite(now) ? Math.max(0, now) : 0;
+  try {
+    param.cancelScheduledValues?.(safeNow);
+  } catch {
+    // Ignore mocks or nodes rejecting cancelScheduledValues.
+  }
+  if (
+    typeof rampSeconds === 'number' &&
+    Number.isFinite(rampSeconds) &&
+    rampSeconds > 0 &&
+    typeof param.linearRampToValueAtTime === 'function'
+  ) {
+    const startValue =
+      typeof param.value === 'number' && Number.isFinite(param.value)
+        ? clamp(param.value, 0, 1)
+        : targetValue;
+    setAudioParamSafe(param, startValue, safeNow);
+    rampAudioParamSafe(param, targetValue, safeNow + rampSeconds, false);
+  } else {
+    setAudioParamSafe(param, targetValue, safeNow);
   }
 }
 
@@ -91,6 +117,12 @@ export function createAudioManager({
     throw new RangeError('Audio ambienceVolume must be within [0, 1].');
   }
 
+  const initialUiVolume = config?.uiVolume ?? AUDIO_CONFIG.uiVolume ?? 0.78;
+  assertFiniteNumber(initialUiVolume, 'Audio uiVolume');
+  if (initialUiVolume < 0 || initialUiVolume > 1) {
+    throw new RangeError('Audio uiVolume must be within [0, 1].');
+  }
+
   const maxConcurrentVoices = Math.max(
     1,
     Math.floor(config?.maxConcurrentVoices ?? AUDIO_CONFIG.maxConcurrentVoices)
@@ -105,6 +137,7 @@ export function createAudioManager({
   let masterVolume = clamp(initialVolume, 0, 1);
   let sfxVolume = clamp(initialSfxVolume, 0, 1);
   let ambienceVolume = clamp(initialAmbienceVolume, 0, 1);
+  let uiVolume = clamp(initialUiVolume, 0, 1);
   let muted = Boolean(config?.muted ?? AUDIO_CONFIG.muted);
   let paused = false;
   let audioContext = null;
@@ -161,30 +194,32 @@ export function createAudioManager({
     );
   }
 
-  function applyMasterGain() {
+  function applyMasterGain(rampSeconds = 0.02) {
     if (!audioContext) {
       return;
     }
     const now = audioContext.currentTime ?? 0;
     if (masterGain) {
       const targetGain = !enabled || muted || paused ? 0 : masterVolume;
-      setAudioParamSafe(masterGain.gain, targetGain, now);
+      const safeRamp = targetGain === 0 ? Math.min(rampSeconds, 0.015) : rampSeconds;
+      transitionAudioParamSafe(masterGain.gain, targetGain, now, safeRamp);
     }
     if (uiMasterGain) {
-      const uiGain = !enabled || muted ? 0 : masterVolume;
-      setAudioParamSafe(uiMasterGain.gain, uiGain, now);
+      const targetUiGain = !enabled || muted ? 0 : masterVolume * uiVolume;
+      const safeUiRamp = targetUiGain === 0 ? Math.min(rampSeconds, 0.015) : rampSeconds;
+      transitionAudioParamSafe(uiMasterGain.gain, targetUiGain, now, safeUiRamp);
     }
   }
 
-  function applyBusGain(bus) {
+  function applyBusGain(bus, rampSeconds = 0.02) {
     if (!audioContext) {
       return;
     }
     const now = audioContext.currentTime ?? 0;
     if (bus === AUDIO_BUSES.SFX && sfxGain) {
-      setAudioParamSafe(sfxGain.gain, sfxVolume, now);
+      transitionAudioParamSafe(sfxGain.gain, sfxVolume, now, rampSeconds);
     } else if (bus === AUDIO_BUSES.AMBIENCE && ambienceGain) {
-      setAudioParamSafe(ambienceGain.gain, ambienceVolume, now);
+      transitionAudioParamSafe(ambienceGain.gain, ambienceVolume, now, rampSeconds);
     }
   }
 
@@ -201,6 +236,7 @@ export function createAudioManager({
       masterVolume,
       sfxVolume,
       ambienceVolume,
+      uiVolume,
       effectiveVolume,
       contextState: audioContext?.state ?? 'uninitialized',
       activeVoiceCount: activeVoices.size,
@@ -232,9 +268,9 @@ export function createAudioManager({
       sfxGain.connect(mixDestination);
       ambienceGain.connect(mixDestination);
       masterGain.connect(audioContext.destination);
-      applyMasterGain();
-      applyBusGain(AUDIO_BUSES.SFX);
-      applyBusGain(AUDIO_BUSES.AMBIENCE);
+      applyMasterGain(0);
+      applyBusGain(AUDIO_BUSES.SFX, 0);
+      applyBusGain(AUDIO_BUSES.AMBIENCE, 0);
       return true;
     } catch {
       initFailed = true;
@@ -261,7 +297,7 @@ export function createAudioManager({
         uiMasterGain.connect(audioContext.destination);
         setAudioParamSafe(
           uiMasterGain.gain,
-          !enabled || muted ? 0 : masterVolume,
+          !enabled || muted ? 0 : masterVolume * uiVolume,
           audioContext.currentTime ?? 0
         );
       } catch {
@@ -325,9 +361,63 @@ export function createAudioManager({
     }
 
     unlocked = audioContext.state !== 'suspended' && audioContext.state !== 'closed';
-    applyMasterGain();
-    applyBusGain(AUDIO_BUSES.SFX);
-    applyBusGain(AUDIO_BUSES.AMBIENCE);
+    applyMasterGain(0);
+    applyBusGain(AUDIO_BUSES.SFX, 0);
+    applyBusGain(AUDIO_BUSES.AMBIENCE, 0);
+    syncState();
+    return unlocked;
+  }
+
+  function resumeIfSuspended(stateOverride = lastState) {
+    if (destroyed || !audioContext) {
+      return false;
+    }
+    if (stateOverride) {
+      lastState = stateOverride;
+    }
+    if (audioContext.state === 'closed') {
+      unlocked = false;
+      syncState();
+      return false;
+    }
+    if (audioContext.state !== 'suspended') {
+      unlocked = true;
+      applyMasterGain();
+      applyBusGain(AUDIO_BUSES.SFX);
+      applyBusGain(AUDIO_BUSES.AMBIENCE);
+      syncState();
+      return true;
+    }
+    if (typeof audioContext.resume !== 'function') {
+      return false;
+    }
+    try {
+      const res = audioContext.resume();
+      if (res && typeof res.then === 'function') {
+        res
+          .then(() => {
+            unlocked = audioContext !== null && audioContext.state !== 'suspended' && audioContext.state !== 'closed';
+            applyMasterGain();
+            applyBusGain(AUDIO_BUSES.SFX);
+            applyBusGain(AUDIO_BUSES.AMBIENCE);
+            syncState();
+          })
+          .catch(() => {
+            unlocked = audioContext !== null && audioContext.state !== 'suspended' && audioContext.state !== 'closed';
+            syncState();
+          });
+      }
+    } catch {
+      unlocked = false;
+      syncState();
+      return false;
+    }
+    unlocked = audioContext.state !== 'suspended' && audioContext.state !== 'closed';
+    if (unlocked) {
+      applyMasterGain();
+      applyBusGain(AUDIO_BUSES.SFX);
+      applyBusGain(AUDIO_BUSES.AMBIENCE);
+    }
     syncState();
     return unlocked;
   }
@@ -561,9 +651,24 @@ export function createAudioManager({
     }
   }
 
+  function selectLowestPriorityVictim() {
+    let victim = null;
+    for (const entry of sustainedVoices) {
+      if (
+        !victim ||
+        entry.priority < victim.priority ||
+        (entry.priority === victim.priority && entry.createdOrder < victim.createdOrder)
+      ) {
+        victim = entry;
+      }
+    }
+    return victim;
+  }
+
   /**
    * Starts or reuses an isolated sustained/looping procedural voice on the requested audio bus.
-   * Uses a dedicated sustained-voice tracking budget so transient SFX bursts cannot evict loops.
+   * Uses a dedicated sustained-voice priority budget so high-priority warnings and gameplay loops
+   * cannot be displaced by lower-priority ambient voices.
    */
   function startSustainedVoice({
     id,
@@ -577,7 +682,8 @@ export function createAudioManager({
     gain = 0.08,
     attackSeconds = 0.04,
     loop = true,
-    replace = false
+    replace = false,
+    priority = AUDIO_VOICE_PRIORITIES.DEFAULT
   } = {}) {
     const resolvedBus = assertValidBus(bus);
 
@@ -592,6 +698,7 @@ export function createAudioManager({
     assertPositiveFrequency(frequency, 'Sustained voice frequency');
     assertFiniteNumber(gain, 'Sustained voice gain');
     assertFiniteNumber(attackSeconds, 'Sustained voice attackSeconds');
+    assertFiniteNumber(priority, 'Sustained voice priority');
     if (attackSeconds < 0) {
       throw new RangeError(`Sustained voice attackSeconds must be >= 0, received ${attackSeconds}.`);
     }
@@ -611,11 +718,14 @@ export function createAudioManager({
     }
 
     if (sustainedVoices.size >= maxSustainedVoices) {
-      const oldest = sustainedVoices.values().next().value;
-      if (oldest) {
-        oldest.stop(0.01);
+      const victim = selectLowestPriorityVictim();
+      if (!victim || priority < victim.priority) {
+        return null;
       }
+      victim.stop(0.01);
     }
+
+    const voiceOrder = ++nextSustainedSeq;
 
     const initialGain = clamp(gain, 0, 1);
     const safeAttack = Math.max(0.004, attackSeconds);
@@ -757,7 +867,9 @@ export function createAudioManager({
       tag: tag ?? 'sustained',
       bus: resolvedBus,
       sourceType,
+      priority,
       isActive: () => !cleaned && !destroyed,
+      getPriority: () => priority,
       getFrequency: () => currentFrequency,
       getGain: () => currentGain,
       setFrequency,
@@ -769,6 +881,8 @@ export function createAudioManager({
       id: resolvedId,
       tag: tag ?? 'sustained',
       bus: resolvedBus,
+      priority,
+      createdOrder: voiceOrder,
       stop,
       handle
     };
@@ -857,6 +971,7 @@ export function createAudioManager({
       masterVolume,
       sfxVolume,
       ambienceVolume,
+      uiVolume,
       muted,
       effectiveVolume: enabled && !muted && !paused ? masterVolume : 0
     });
@@ -869,6 +984,15 @@ export function createAudioManager({
     syncState();
     emitVolumeChanged();
     return masterVolume;
+  }
+
+  function setUiVolume(nextVolume) {
+    assertFiniteNumber(nextVolume, 'Audio uiVolume');
+    uiVolume = clamp(nextVolume, 0, 1);
+    applyMasterGain();
+    syncState();
+    emitVolumeChanged();
+    return uiVolume;
   }
 
   function setBusVolume(bus, nextVolume) {
@@ -980,6 +1104,7 @@ export function createAudioManager({
 
   return Object.freeze({
     unlock,
+    resumeIfSuspended,
     scheduleTone,
     scheduleNoise,
     startSustainedVoice,
@@ -996,6 +1121,8 @@ export function createAudioManager({
     setSfxVolume: (vol) => setBusVolume(AUDIO_BUSES.SFX, vol),
     getAmbienceVolume: () => ambienceVolume,
     setAmbienceVolume: (vol) => setBusVolume(AUDIO_BUSES.AMBIENCE, vol),
+    getUiVolume: () => uiVolume,
+    setUiVolume,
     getBusVolume,
     setBusVolume,
     isMuted: () => muted,
@@ -1176,39 +1303,96 @@ export function createAudioLifecycleController({
 
 /**
  * Registers user-gesture unlock listeners (`keydown`, `pointerdown`) for Web Audio
- * autoplay compliance without creating an AudioContext ahead of interaction.
+ * autoplay compliance without creating an AudioContext ahead of interaction, and optional
+ * tab-return / suspended-context recovery listeners.
  */
 export function bindBrowserAudioUnlock({
   targetWindow = globalThis.window,
+  targetDocument = targetWindow?.document ?? null,
   canvas = null,
   audio,
-  getState = null
+  getState = null,
+  recoverOnSuspend = false
 } = {}) {
   if (!targetWindow || !audio) {
     return () => {};
   }
 
   let unbound = false;
-  const unbind = () => {
-    if (unbound) {
+  let gestureListenersBound = false;
+  let recoveryListenersBound = false;
+
+  const removeGestureListeners = () => {
+    if (!gestureListenersBound) {
       return;
     }
-    unbound = true;
+    gestureListenersBound = false;
     targetWindow.removeEventListener?.('keydown', onUserGesture);
     targetWindow.removeEventListener?.('pointerdown', onUserGesture);
     canvas?.removeEventListener?.('pointerdown', onUserGesture);
   };
 
+  const removeRecoveryListeners = () => {
+    if (!recoveryListenersBound) {
+      return;
+    }
+    recoveryListenersBound = false;
+    targetDocument?.removeEventListener?.('visibilitychange', onVisibilityOrFocus);
+    targetWindow.removeEventListener?.('focus', onVisibilityOrFocus);
+  };
+
+  const unbind = () => {
+    if (unbound) {
+      return;
+    }
+    unbound = true;
+    removeGestureListeners();
+    removeRecoveryListeners();
+  };
+
+  function resolveStateArg() {
+    return typeof getState === 'function' ? getState() : undefined;
+  }
+
+  function onVisibilityOrFocus() {
+    if (unbound) {
+      return;
+    }
+    if (targetDocument && targetDocument.visibilityState === 'hidden') {
+      return;
+    }
+    if (audio.isUnlocked?.() && audio.getContext?.()?.state === 'suspended') {
+      audio.resumeIfSuspended?.(resolveStateArg());
+    }
+  }
+
   function onUserGesture() {
-    const unlocked = audio.unlock(typeof getState === 'function' ? getState() : undefined);
-    if (unlocked || !audio.isAvailable()) {
+    if (unbound) {
+      return;
+    }
+    const ctxState = audio.getContext?.()?.state;
+    const ok = audio.isUnlocked?.() && ctxState === 'suspended'
+      ? audio.resumeIfSuspended?.(resolveStateArg())
+      : audio.unlock(resolveStateArg());
+    if (!audio.isAvailable?.()) {
+      unbind();
+      return;
+    }
+    if (ok && !recoverOnSuspend) {
       unbind();
     }
   }
 
+  gestureListenersBound = true;
   targetWindow.addEventListener?.('keydown', onUserGesture);
   targetWindow.addEventListener?.('pointerdown', onUserGesture);
   canvas?.addEventListener?.('pointerdown', onUserGesture);
+
+  if (recoverOnSuspend) {
+    recoveryListenersBound = true;
+    targetDocument?.addEventListener?.('visibilitychange', onVisibilityOrFocus);
+    targetWindow.addEventListener?.('focus', onVisibilityOrFocus);
+  }
 
   return unbind;
 }

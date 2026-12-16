@@ -15,6 +15,7 @@ import { ENTITIES_LAYER, createPlayer } from './entities/index.js';
 import { CAMPAIGN_LEVELS, LEVELS_LAYER, createLevelLoader } from './levels/index.js';
 import {
   SYSTEMS_LAYER,
+  createAmbientAudioController,
   createCameraFollowSystem,
   createEnergyManager,
   createFlywheelSystem,
@@ -543,6 +544,13 @@ export function bootstrapGame({
         events
       })
     : null;
+  const ambientAudioController = audioManager
+    ? createAmbientAudioController({
+        audio: audioManager,
+        audioLifecycle,
+        progression: progressionSystem
+      })
+    : null;
 
   const worldLayers = includeWorldLayers
     ? registerIndustrialWorldLayers(
@@ -740,9 +748,11 @@ export function bootstrapGame({
   const unbindAudioUnlock = audioManager
     ? bindBrowserAudioUnlock({
         targetWindow: win,
+        targetDocument: doc,
         canvas,
         audio: audioManager,
-        getState: () => state
+        getState: () => state,
+        recoverOnSuspend: true
       })
     : () => {};
 
@@ -804,6 +814,9 @@ export function bootstrapGame({
   if (uiAudioController && !systems.some((system) => system?.name === 'uiAudio')) {
     engineSystems.push(uiAudioController);
   }
+  if (ambientAudioController && !systems.some((system) => system?.name === 'ambientAudio')) {
+    engineSystems.push(ambientAudioController);
+  }
   if (cameraSystem) {
     engineSystems.push(cameraSystem);
   }
@@ -846,6 +859,9 @@ export function bootstrapGame({
   }
   if (uiAudioController) {
     controllerResetList.push(uiAudioController);
+  }
+  if (ambientAudioController) {
+    controllerResetList.push(ambientAudioController);
   }
 
   const onRestart = createChamberResetHandler({
@@ -1061,6 +1077,7 @@ export function bootstrapGame({
 
   const destroy = () => {
     win.removeEventListener?.('resize', onResize);
+    win.removeEventListener?.('beforeunload', destroy);
     offMenuEnteredSync();
     offGameStartedSync();
     offMenuProgCompleted();
@@ -1114,6 +1131,7 @@ export function bootstrapGame({
     gameplayAudio: gameplayAudioController,
     hazardAudio: hazardAudioController,
     uiAudio: uiAudioController,
+    ambientAudio: ambientAudioController,
     torqueAudio: torqueAudioController,
     shadow: shadowSystem,
     puzzle: puzzleSystem,

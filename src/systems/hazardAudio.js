@@ -1,4 +1,4 @@
-import { AUDIO_BUSES } from '../core/config.js';
+import { AUDIO_BUSES, AUDIO_VOICE_PRIORITIES } from '../core/config.js';
 import { GAME_MODES } from '../core/state.js';
 import { SIPHON_STATES } from '../entities/siphon.js';
 
@@ -116,7 +116,7 @@ export function createHazardAudioController({
     const strength = rate / 30;
     return {
       frequency: 320 + strength * 360,
-      gain: 0.025 + strength * 0.055,
+      gain: 0.02 + strength * 0.045,
       rate
     };
   }
@@ -153,7 +153,8 @@ export function createHazardAudioController({
       gain,
       attackSeconds: 0.07,
       loop: true,
-      replace: false
+      replace: false,
+      priority: AUDIO_VOICE_PRIORITIES.HYDRAULIC
     });
 
     if (voice) {
@@ -225,7 +226,8 @@ export function createHazardAudioController({
       frequency: params.frequency,
       gain: params.gain,
       attackSeconds: 0.08,
-      replace: false
+      replace: false,
+      priority: AUDIO_VOICE_PRIORITIES.HAZARD
     });
 
     if (created) {
@@ -259,7 +261,7 @@ export function createHazardAudioController({
       endFrequency: 48,
       type: 'sine',
       duration: 0.14,
-      gain: 0.032 + p * 0.04,
+      gain: 0.038 + p * 0.045,
       attackSeconds: 0.012,
       tag: SHADOW_PULSE_TAG,
       bus: AUDIO_BUSES.SFX

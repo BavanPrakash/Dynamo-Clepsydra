@@ -31,6 +31,7 @@ export function createUiAudioController({
   let lastContext = null;
   let unbindBusListeners = null;
   let unbindLifecycleObserver = null;
+  let unbindPuzzleObserver = null;
   let simClockSeconds = 0;
 
   // Menu & lifecycle state
@@ -589,6 +590,23 @@ export function createUiAudioController({
     }
   }
 
+  function handlePuzzleLifecycle(eventName) {
+    if (destroyed || terminalCuePlayed) {
+      return;
+    }
+    if (eventName === 'puzzle:failed') {
+      playFailureCue();
+      return;
+    }
+    if (eventName === 'puzzle:completed') {
+      if (campaignCompletedInCycle) {
+        playCampaignCompletionCue();
+      } else {
+        playChamberVictoryCue();
+      }
+    }
+  }
+
   function bindListeners(events) {
     if (unbindBusListeners) {
       unbindBusListeners();
@@ -598,9 +616,16 @@ export function createUiAudioController({
       unbindLifecycleObserver();
       unbindLifecycleObserver = null;
     }
+    if (unbindPuzzleObserver) {
+      unbindPuzzleObserver();
+      unbindPuzzleObserver = null;
+    }
 
     if (audioLifecycle && typeof audioLifecycle.addObserver === 'function') {
       unbindLifecycleObserver = audioLifecycle.addObserver(handleLifecycleEvent);
+    }
+    if (puzzle && typeof puzzle.addObserver === 'function') {
+      unbindPuzzleObserver = puzzle.addObserver(handlePuzzleLifecycle);
     }
 
     if (!events || typeof events.on !== 'function') {
@@ -682,6 +707,10 @@ export function createUiAudioController({
     if (unbindLifecycleObserver) {
       unbindLifecycleObserver();
       unbindLifecycleObserver = null;
+    }
+    if (unbindPuzzleObserver) {
+      unbindPuzzleObserver();
+      unbindPuzzleObserver = null;
     }
   }
 

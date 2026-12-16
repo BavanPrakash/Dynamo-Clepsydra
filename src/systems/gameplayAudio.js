@@ -1,4 +1,4 @@
-import { AUDIO_BUSES, PLAYER_CONFIG } from '../core/config.js';
+import { AUDIO_BUSES, AUDIO_VOICE_PRIORITIES, PLAYER_CONFIG } from '../core/config.js';
 import { GAME_MODES } from '../core/state.js';
 
 const FLYWHEEL_VOICE_ID = 'flywheel-charge-hum';
@@ -101,7 +101,7 @@ export function createGameplayAudioController({
     const p = clamp(typeof progress === 'number' && Number.isFinite(progress) ? progress : 0, 0, 1);
     return {
       frequency: 68 + p * 128,
-      gain: 0.035 + p * 0.06
+      gain: 0.03 + p * 0.052
     };
   }
 
@@ -158,7 +158,8 @@ export function createGameplayAudioController({
       frequency,
       gain,
       attackSeconds: 0.045,
-      replace: false
+      replace: false,
+      priority: AUDIO_VOICE_PRIORITIES.FLYWHEEL
     });
 
     if (created) {
@@ -232,7 +233,7 @@ export function createGameplayAudioController({
       endFrequency: 587.33,
       type: 'sine',
       duration: 0.24,
-      gain: 0.075,
+      gain: 0.068,
       attackSeconds: 0.012,
       tag: `${ENERGY_TAG}-full`,
       bus: AUDIO_BUSES.SFX
@@ -242,7 +243,7 @@ export function createGameplayAudioController({
       endFrequency: 783.99,
       type: 'triangle',
       duration: 0.22,
-      gain: 0.04,
+      gain: 0.038,
       attackSeconds: 0.015,
       delaySeconds: 0.06,
       tag: `${ENERGY_TAG}-full`,

@@ -15,7 +15,9 @@ export {
   SHADOW_CONFIG,
   TORQUE_CONFIG,
   AUDIO_BUSES,
-  AUDIO_CONFIG
+  AUDIO_VOICE_PRIORITIES,
+  AUDIO_CONFIG,
+  CHAMBER_AMBIENT_PROFILES
 } from './config.js';
 export {
   createAudioManager,

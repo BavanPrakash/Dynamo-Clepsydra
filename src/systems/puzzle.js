@@ -542,6 +542,23 @@ export function createPuzzleSystem({
   /** @type {Map<string, { status: string, satisfiedCount: number, progress: number, latched: boolean }>} */
   const runtimeById = new Map();
   const triggeredInteractions = new Set();
+  const observers = new Set();
+
+  function addObserver(observer) {
+    if (typeof observer !== 'function') {
+      return () => {};
+    }
+    observers.add(observer);
+    return () => {
+      observers.delete(observer);
+    };
+  }
+
+  function notifyObservers(eventName, payload, snapshot) {
+    for (const observer of observers) {
+      observer(eventName, payload, snapshot);
+    }
+  }
 
   function resolveEvents(ctxOverride) {
     return ctxOverride?.events ?? lastContext?.events ?? fallbackEvents;
@@ -734,10 +751,12 @@ export function createPuzzleSystem({
         syncSlice(ctxOverride);
         if (!failureEmitted) {
           failureEmitted = true;
-          events?.emit('puzzle:failed', {
+          const failPayload = {
             puzzleId: currentPuzzle.id,
             reason: failureReason
-          });
+          };
+          events?.emit('puzzle:failed', failPayload);
+          notifyObservers('puzzle:failed', failPayload, getSnapshot());
         }
         return getSnapshot();
       }
@@ -822,11 +841,13 @@ export function createPuzzleSystem({
       syncSlice(ctxOverride);
       if (!completionEmitted) {
         completionEmitted = true;
-        events?.emit('puzzle:completed', {
+        const completePayload = {
           puzzleId: currentPuzzle.id,
           completedRequiredCount: snap.completedRequiredCount,
           completedOptionalCount: snap.completedOptionalCount
-        });
+        };
+        events?.emit('puzzle:completed', completePayload);
+        notifyObservers('puzzle:completed', completePayload, snap);
       }
       return snap;
     }
@@ -948,6 +969,7 @@ export function createPuzzleSystem({
   }
 
   function destroy(ctxOverride = lastContext) {
+    observers.clear();
     if (unbindBusListeners) {
       unbindBusListeners();
       unbindBusListeners = null;
@@ -960,6 +982,7 @@ export function createPuzzleSystem({
     init,
     update,
     destroy,
+    addObserver,
     loadPuzzle,
     clearPuzzle,
     evaluate,

@@ -814,7 +814,10 @@ export function createLevelLoader({
         number: levelDef.number,
         id: levelDef.id,
         name: levelDef.name,
-        subtitle: levelDef.subtitle
+        subtitle: levelDef.subtitle,
+        ...(levelDef.metadata?.audioProfile !== undefined
+          ? { audioProfile: levelDef.metadata.audioProfile }
+          : {})
       })
     );
   }
