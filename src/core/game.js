@@ -49,6 +49,7 @@ export function createGame({
   scheduler,
   loop,
   onRestart = null,
+  onMenuInput = null,
   onPausedInput = null,
   onTerminalInput = null,
   isTerminalState = defaultIsTerminalState
@@ -93,6 +94,13 @@ export function createGame({
 
   function handleLifecycleInput() {
     const mode = state.getMode();
+    if (mode === GAME_MODES.MENU) {
+      if (typeof onMenuInput === 'function') {
+        onMenuInput(context, { start, enterMenu });
+      }
+      return 'menu-active';
+    }
+
     const isTerminal = resolveTerminal();
 
     if (input.wasActionPressed?.('restart')) {
@@ -139,6 +147,7 @@ export function createGame({
     const lifecycleAction = handleLifecycleInput();
 
     if (
+      lifecycleAction !== 'menu-active' &&
       lifecycleAction !== 'restarted' &&
       lifecycleAction !== 'ui-resumed' &&
       lifecycleAction !== 'ui-restarted' &&
@@ -170,6 +179,25 @@ export function createGame({
       ...(scheduler ? { scheduler } : {})
     });
 
+  function enterMenu({ startLoop = true } = {}) {
+    assertActive();
+    if (!initialized) {
+      init();
+    }
+
+    input.reset();
+    if (state.getMode() !== GAME_MODES.MENU) {
+      state.setMode(GAME_MODES.MENU);
+    }
+
+    if (startLoop) {
+      gameLoop.start();
+    }
+    events.emit('game:menuEntered', { mode: state.getMode() });
+    render(0);
+    return true;
+  }
+
   function start({ startLoop = true } = {}) {
     assertActive();
     if (!initialized) {
@@ -177,7 +205,12 @@ export function createGame({
     }
 
     const mode = state.getMode();
-    if (mode === GAME_MODES.READY || mode === GAME_MODES.PAUSED || mode === GAME_MODES.COMPLETE) {
+    if (
+      mode === GAME_MODES.READY ||
+      mode === GAME_MODES.MENU ||
+      mode === GAME_MODES.PAUSED ||
+      mode === GAME_MODES.COMPLETE
+    ) {
       state.setMode(GAME_MODES.RUNNING);
     }
 
@@ -246,7 +279,12 @@ export function createGame({
     input.reset();
 
     const mode = state.getMode();
-    if (mode === GAME_MODES.RUNNING || mode === GAME_MODES.PAUSED || mode === GAME_MODES.COMPLETE) {
+    if (
+      mode === GAME_MODES.RUNNING ||
+      mode === GAME_MODES.PAUSED ||
+      mode === GAME_MODES.COMPLETE ||
+      mode === GAME_MODES.MENU
+    ) {
       state.setMode(GAME_MODES.READY);
     }
 
@@ -275,6 +313,7 @@ export function createGame({
 
   return Object.freeze({
     init,
+    enterMenu,
     start,
     pause,
     resume,

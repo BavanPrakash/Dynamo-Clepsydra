@@ -338,7 +338,9 @@ export function bootstrapGame({
   pauseOverlayOptions = {},
   includeTerminalOverlays = true,
   victoryOverlayOptions = {},
-  failureOverlayOptions = {}
+  failureOverlayOptions = {},
+  startInMenu = false,
+  onMenuInput = null
 } = {}) {
   if (!doc || !win) {
     return null;
@@ -749,6 +751,7 @@ export function bootstrapGame({
     systems: engineSystems,
     renderer,
     onRestart,
+    onMenuInput,
     onPausedInput: pauseMenu ? pauseMenu.handlePausedInput : null,
     onTerminalInput: terminalOverlays ? terminalOverlays.handleTerminalInput : null
   });
@@ -868,7 +871,11 @@ export function bootstrapGame({
   win.addEventListener?.('beforeunload', destroy, { once: true });
 
   game.init();
-  game.start();
+  if (startInMenu) {
+    game.enterMenu();
+  } else {
+    game.start();
+  }
 
   return Object.freeze({
     game,

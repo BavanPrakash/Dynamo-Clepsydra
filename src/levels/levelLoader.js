@@ -101,9 +101,21 @@ function transitionStateModeSafely(targetState, targetMode) {
     if (
       afterBoot === GAME_MODES.RUNNING ||
       afterBoot === GAME_MODES.PAUSED ||
-      afterBoot === GAME_MODES.COMPLETE
+      afterBoot === GAME_MODES.COMPLETE ||
+      afterBoot === GAME_MODES.MENU
     ) {
       targetState.setMode(GAME_MODES.READY);
+    }
+    return;
+  }
+  if (targetMode === GAME_MODES.MENU) {
+    if (
+      afterBoot === GAME_MODES.READY ||
+      afterBoot === GAME_MODES.RUNNING ||
+      afterBoot === GAME_MODES.PAUSED ||
+      afterBoot === GAME_MODES.COMPLETE
+    ) {
+      targetState.setMode(GAME_MODES.MENU);
     }
     return;
   }
@@ -111,7 +123,8 @@ function transitionStateModeSafely(targetState, targetMode) {
     if (
       afterBoot === GAME_MODES.READY ||
       afterBoot === GAME_MODES.PAUSED ||
-      afterBoot === GAME_MODES.COMPLETE
+      afterBoot === GAME_MODES.COMPLETE ||
+      afterBoot === GAME_MODES.MENU
     ) {
       targetState.setMode(GAME_MODES.RUNNING);
     }
@@ -816,7 +829,8 @@ export function createLevelLoader({
     return (
       prevMode === GAME_MODES.RUNNING ||
       prevMode === GAME_MODES.PAUSED ||
-      prevMode === GAME_MODES.COMPLETE
+      prevMode === GAME_MODES.COMPLETE ||
+      prevMode === GAME_MODES.MENU
     );
   }
 
@@ -847,7 +861,8 @@ export function createLevelLoader({
         game &&
         (previousMode === GAME_MODES.RUNNING ||
           previousMode === GAME_MODES.PAUSED ||
-          previousMode === GAME_MODES.COMPLETE)
+          previousMode === GAME_MODES.COMPLETE ||
+          previousMode === GAME_MODES.MENU)
       ) {
         game.stop();
       }
@@ -903,6 +918,12 @@ export function createLevelLoader({
               } else if (previousMode === GAME_MODES.COMPLETE) {
                 game.start({ startLoop: wasLoopRunning });
                 transitionStateModeSafely(state, GAME_MODES.COMPLETE);
+              } else if (previousMode === GAME_MODES.MENU) {
+                if (typeof game.enterMenu === 'function') {
+                  game.enterMenu({ startLoop: wasLoopRunning });
+                } else {
+                  transitionStateModeSafely(state, GAME_MODES.MENU);
+                }
               }
             } else if (state) {
               transitionStateModeSafely(state, previousMode);
