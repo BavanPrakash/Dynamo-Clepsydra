@@ -1,7 +1,12 @@
 import { GAME_CONFIG } from '../core/config.js';
 import { GAME_MODES } from '../core/state.js';
 import { hitTestAudioToggleButton, hitTestMenuAudioToggleButton } from './layers/audio.js';
-import { getMenuOverlayLayout, hitTestMenuOverlayButton } from './layers/menuOverlay.js';
+import {
+  getMenuOverlayLayout,
+  getResetCampaignConfirmLayout,
+  hitTestMenuOverlayButton,
+  hitTestResetCampaignConfirmButton
+} from './layers/menuOverlay.js';
 import { hitTestPauseOverlayButton } from './layers/pauseOverlay.js';
 import {
   getTerminalOverlayLayout,
@@ -17,6 +22,7 @@ export const CURSOR_TYPES = Object.freeze({
 
 const CURSOR_SYNC_EVENTS = Object.freeze([
   'menu:screenChanged',
+  'progression:reset',
   'level:loaded',
   'gate:enabledChanged',
   'gate:stateChanged'
@@ -88,11 +94,18 @@ export function resolveCanvasCursor({
   const audioEnabled = Boolean(snapshot.systems?.audio?.enabled);
 
   if (mode === GAME_MODES.MENU) {
+    const menu = snapshot.systems?.menu;
+    if (menu?.confirmResetOpen) {
+      const confirmLayout = getResetCampaignConfirmLayout(canvasW, canvasH);
+      return hitTestResetCampaignConfirmButton(pointer.x, pointer.y, confirmLayout)
+        ? CURSOR_TYPES.POINTER
+        : CURSOR_TYPES.DEFAULT;
+    }
+
     if (audioEnabled && hitTestMenuAudioToggleButton(pointer.x, pointer.y, config)) {
       return CURSOR_TYPES.POINTER;
     }
 
-    const menu = snapshot.systems?.menu;
     if (menu) {
       const menuLayout = getMenuOverlayLayout({
         screen: menu.screen,

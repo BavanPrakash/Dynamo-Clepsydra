@@ -70,6 +70,9 @@ export function handleAudioToggleInput(ctx, audio, config = GAME_CONFIG) {
   if (input?.wasPointerPressed?.(0)) {
     const pointer = input.getPointer?.();
     const inMenu = state?.getMode?.() === GAME_MODES.MENU;
+    if (inMenu && state?.getSnapshot?.()?.systems?.menu?.confirmResetOpen) {
+      return null;
+    }
     const hit = pointer?.inside
       ? inMenu
         ? hitTestMenuAudioToggleButton(pointer.x, pointer.y, config)

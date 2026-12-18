@@ -20,7 +20,21 @@ export const MENU_BUTTON_IDS = Object.freeze({
   CONTINUE_CAMPAIGN: 'continue-campaign',
   LEVEL_SELECT: 'level-select',
   CONTROLS: 'controls',
+  RESET_CAMPAIGN: 'reset-campaign',
   BACK: 'back'
+});
+
+export const MENU_CONFIRM_BUTTON_IDS = Object.freeze({
+  CANCEL: 'cancel-reset',
+  CONFIRM: 'confirm-reset-campaign'
+});
+
+export const RESET_CAMPAIGN_DIALOG_COPY = Object.freeze({
+  title: 'RESET CAMPAIGN?',
+  message:
+    'This will erase your saved campaign progress and lock all chambers except Level 1. This action cannot be undone.',
+  cancelLabel: 'CANCEL',
+  confirmLabel: 'RESET CAMPAIGN'
 });
 
 export const MENU_CONTROL_ENTRIES = Object.freeze([
@@ -91,6 +105,89 @@ function buildCampaignProgressModel({ levels = [], progressionSnapshot = null, t
 }
 
 /**
+ * Computes screen-space geometry for the Reset Campaign confirmation modal dialog.
+ */
+export function getResetCampaignConfirmLayout(
+  canvasWidth = GAME_CONFIG.canvasWidth,
+  canvasHeight = GAME_CONFIG.canvasHeight
+) {
+  const width = 480;
+  const height = 226;
+  const x = Math.round((canvasWidth - width) * 0.5);
+  const y = Math.round((canvasHeight - height) * 0.5);
+
+  const btnHeight = 38;
+  const btnY = y + height - 58;
+  const cancelWidth = 182;
+  const confirmWidth = 208;
+
+  const buttons = Object.freeze([
+    Object.freeze({
+      id: MENU_CONFIRM_BUTTON_IDS.CANCEL,
+      action: 'cancel-reset',
+      label: RESET_CAMPAIGN_DIALOG_COPY.cancelLabel,
+      shortcut: 'ESC',
+      variant: 'default',
+      disabled: false,
+      x: x + 36,
+      y: btnY,
+      width: cancelWidth,
+      height: btnHeight
+    }),
+    Object.freeze({
+      id: MENU_CONFIRM_BUTTON_IDS.CONFIRM,
+      action: 'confirm-reset-campaign',
+      label: RESET_CAMPAIGN_DIALOG_COPY.confirmLabel,
+      variant: 'danger',
+      disabled: false,
+      x: x + width - 36 - confirmWidth,
+      y: btnY,
+      width: confirmWidth,
+      height: btnHeight
+    })
+  ]);
+
+  return Object.freeze({
+    canvasWidth,
+    canvasHeight,
+    panel: Object.freeze({ x, y, width, height }),
+    title: RESET_CAMPAIGN_DIALOG_COPY.title,
+    message: RESET_CAMPAIGN_DIALOG_COPY.message,
+    titleY: y + 36,
+    dividerY: y + 58,
+    messageY: y + 92,
+    messageMaxWidth: width - 64,
+    messageLineHeight: 20,
+    buttons
+  });
+}
+
+/**
+ * Hit-tests pointer coordinates against buttons inside the Reset Campaign confirmation dialog.
+ */
+export function hitTestResetCampaignConfirmButton(x, y, layoutOrOptions = {}) {
+  if (typeof x !== 'number' || !Number.isFinite(x) || typeof y !== 'number' || !Number.isFinite(y)) {
+    return null;
+  }
+
+  const layout =
+    layoutOrOptions && Array.isArray(layoutOrOptions.buttons)
+      ? layoutOrOptions
+      : getResetCampaignConfirmLayout(
+          layoutOrOptions?.canvasWidth ?? GAME_CONFIG.canvasWidth,
+          layoutOrOptions?.canvasHeight ?? GAME_CONFIG.canvasHeight
+        );
+
+  for (let i = 0; i < layout.buttons.length; i += 1) {
+    const btn = layout.buttons[i];
+    if (x >= btn.x && x <= btn.x + btn.width && y >= btn.y && y <= btn.y + btn.height) {
+      return btn;
+    }
+  }
+  return null;
+}
+
+/**
  * Computes deterministic screen-space geometry for Title, Level Select, and Controls screens
  * within the logical 960x540 Canvas viewport.
  */
@@ -98,10 +195,14 @@ export function getMenuOverlayLayout({
   screen = MENU_SCREENS.TITLE,
   levels = [],
   progression = null,
+  confirmResetOpen = false,
   canvasWidth = GAME_CONFIG.canvasWidth,
   canvasHeight = GAME_CONFIG.canvasHeight
 } = {}) {
   const progress = buildCampaignProgressModel({ levels, progressionSnapshot: progression });
+  const confirmDialog = confirmResetOpen
+    ? getResetCampaignConfirmLayout(canvasWidth, canvasHeight)
+    : null;
 
   if (screen === MENU_SCREENS.LEVEL_SELECT) {
     const width = 680;
@@ -135,19 +236,38 @@ export function getMenuOverlayLayout({
       );
     }
 
-    const backWidth = 200;
-    const backHeight = 36;
+    const actionBtnY = y + height - 52;
+    const actionBtnHeight = 36;
+    const backWidth = 196;
+    const resetWidth = 228;
+    const actionGap = 24;
+    const totalActionWidth = backWidth + actionGap + resetWidth;
+    const actionStartX = Math.round(x + (width - totalActionWidth) * 0.5);
+
     buttons.push(
       Object.freeze({
         id: MENU_BUTTON_IDS.BACK,
         action: 'back',
         label: 'BACK',
         shortcut: 'ESC',
+        variant: 'default',
         disabled: false,
-        x: Math.round(x + (width - backWidth) * 0.5),
-        y: y + height - 52,
+        x: actionStartX,
+        y: actionBtnY,
         width: backWidth,
-        height: backHeight
+        height: actionBtnHeight
+      }),
+      Object.freeze({
+        id: MENU_BUTTON_IDS.RESET_CAMPAIGN,
+        action: 'reset-campaign',
+        label: 'RESET CAMPAIGN',
+        hint: 'WIPE SAVE',
+        variant: 'danger',
+        disabled: false,
+        x: actionStartX + backWidth + actionGap,
+        y: actionBtnY,
+        width: resetWidth,
+        height: actionBtnHeight
       })
     );
 
@@ -160,6 +280,7 @@ export function getMenuOverlayLayout({
       subHeadingY: y + 58,
       dividerY: y + 74,
       progress,
+      confirmDialog,
       buttons: Object.freeze(buttons)
     });
   }
@@ -197,6 +318,7 @@ export function getMenuOverlayLayout({
       rowsStartY: y + 110,
       rowHeight: 34,
       progress,
+      confirmDialog,
       buttons
     });
   }
@@ -272,6 +394,7 @@ export function getMenuOverlayLayout({
     progressY: y + 134,
     footerY: y + height - 22,
     progress,
+    confirmDialog,
     buttons: Object.freeze(buttons)
   });
 }
@@ -314,6 +437,9 @@ export function createMenuController({
   let screen = MENU_SCREENS.TITLE;
   let hoveredButtonId = null;
   let selectedButtonId = MENU_BUTTON_IDS.START_CAMPAIGN;
+  let confirmResetOpen = false;
+  let confirmHoveredButtonId = null;
+  let confirmSelectedButtonId = MENU_CONFIRM_BUTTON_IDS.CANCEL;
   let levelLoader = initialLevelLoader;
   let lastPointerX = null;
   let lastPointerY = null;
@@ -350,6 +476,7 @@ export function createMenuController({
       screen,
       levels: activeLevels,
       progression: progSnap,
+      confirmResetOpen,
       canvasWidth: canvasW,
       canvasHeight: canvasH
     });
@@ -381,6 +508,9 @@ export function createMenuController({
       screen,
       hoveredButtonId,
       selectedButtonId,
+      confirmResetOpen,
+      confirmHoveredButtonId,
+      confirmSelectedButtonId,
       canContinue: layout.progress.canContinue,
       continueLevel: layout.progress.continueLevel,
       hasSavedProgress: layout.progress.hasSavedProgress,
@@ -389,7 +519,8 @@ export function createMenuController({
       unlockedLevel: layout.progress.unlockedLevel,
       campaignCompleted: layout.progress.campaignCompleted,
       levels: layout.progress.levels,
-      buttons: layout.buttons
+      buttons: layout.buttons,
+      confirmButtons: layout.confirmDialog?.buttons ?? Object.freeze([])
     });
   }
 
@@ -404,6 +535,9 @@ export function createMenuController({
       throw new RangeError(`Unknown menu screen: "${nextScreen}".`);
     }
     const previousScreen = screen;
+    confirmResetOpen = false;
+    confirmHoveredButtonId = null;
+    confirmSelectedButtonId = MENU_CONFIRM_BUTTON_IDS.CANCEL;
     screen = nextScreen;
     hoveredButtonId = null;
     const layout = getLayout(ctxOverride);
@@ -468,6 +602,9 @@ export function createMenuController({
       return Object.freeze({ launched: false, reason: 'locked', levelNumber });
     }
 
+    confirmResetOpen = false;
+    confirmHoveredButtonId = null;
+    confirmSelectedButtonId = MENU_CONFIRM_BUTTON_IDS.CANCEL;
     hoveredButtonId = null;
     screen = MENU_SCREENS.TITLE;
     const loaded = levelLoader.loadLevel(levelNumber, {
@@ -479,7 +616,101 @@ export function createMenuController({
     return Object.freeze({ launched: true, levelNumber: loaded.number, level: loaded });
   }
 
+  function openResetCampaignConfirm(ctxOverride = lastContext) {
+    confirmResetOpen = true;
+    hoveredButtonId = null;
+    confirmHoveredButtonId = null;
+    confirmSelectedButtonId = MENU_CONFIRM_BUTTON_IDS.CANCEL;
+    syncSlice(ctxOverride);
+    return getSnapshot(ctxOverride);
+  }
+
+  function cancelResetCampaignConfirm(ctxOverride = lastContext) {
+    if (!confirmResetOpen) {
+      return getSnapshot(ctxOverride);
+    }
+    confirmResetOpen = false;
+    confirmHoveredButtonId = null;
+    confirmSelectedButtonId = MENU_CONFIRM_BUTTON_IDS.CANCEL;
+    hoveredButtonId = null;
+    syncSlice(ctxOverride);
+    return getSnapshot(ctxOverride);
+  }
+
+  function confirmResetCampaign(ctxOverride = lastContext) {
+    if (!confirmResetOpen) {
+      return Object.freeze({ reset: false, reason: 'confirm-closed' });
+    }
+
+    confirmResetOpen = false;
+    confirmHoveredButtonId = null;
+    confirmSelectedButtonId = MENU_CONFIRM_BUTTON_IDS.CANCEL;
+    hoveredButtonId = null;
+
+    let progressionSnapshot = null;
+    if (progression && typeof progression.resetProgression === 'function') {
+      progressionSnapshot = progression.resetProgression(ctxOverride);
+    } else {
+      const targetState = resolveState(ctxOverride);
+      targetState?.reset?.({ resetProgression: true });
+      progressionSnapshot = resolveProgressionSnapshot(targetState);
+    }
+
+    const previousScreen = screen;
+    screen = MENU_SCREENS.TITLE;
+    const layout = getLayout(ctxOverride);
+    selectedButtonId = MENU_BUTTON_IDS.START_CAMPAIGN;
+    if (!layout.buttons.some((b) => b.id === selectedButtonId && !b.disabled)) {
+      selectedButtonId = getSelectableButtons(layout)[0]?.id ?? null;
+    }
+    syncSlice(ctxOverride);
+
+    if (previousScreen !== MENU_SCREENS.TITLE) {
+      resolveEvents(ctxOverride)?.emit('menu:screenChanged', {
+        previousScreen,
+        screen: MENU_SCREENS.TITLE
+      });
+    }
+
+    return Object.freeze({
+      reset: true,
+      screen: MENU_SCREENS.TITLE,
+      progression: progressionSnapshot,
+      menu: getSnapshot(ctxOverride)
+    });
+  }
+
   function activateButton(buttonId, ctxOverride = lastContext) {
+    if (confirmResetOpen) {
+      if (buttonId === MENU_CONFIRM_BUTTON_IDS.CANCEL) {
+        resolveEvents(ctxOverride)?.emit('menu:buttonActivated', {
+          screen,
+          buttonId,
+          action: 'cancel-reset',
+          levelNumber: null
+        });
+        cancelResetCampaignConfirm(ctxOverride);
+        return Object.freeze({ activated: true, canceled: true, confirmResetOpen: false });
+      }
+      if (buttonId === MENU_CONFIRM_BUTTON_IDS.CONFIRM) {
+        resolveEvents(ctxOverride)?.emit('menu:buttonActivated', {
+          screen,
+          buttonId,
+          action: 'confirm-reset-campaign',
+          levelNumber: null
+        });
+        const resetResult = confirmResetCampaign(ctxOverride);
+        return Object.freeze({ activated: true, campaignReset: true, ...resetResult });
+      }
+      resolveEvents(ctxOverride)?.emit('menu:selectionRejected', {
+        screen,
+        buttonId,
+        levelNumber: null,
+        reason: 'confirm-dialog-open'
+      });
+      return Object.freeze({ activated: false, reason: 'confirm-dialog-open', buttonId });
+    }
+
     const layout = getLayout(ctxOverride);
     const btn = layout.buttons.find((entry) => entry.id === buttonId);
     if (!btn || btn.disabled) {
@@ -490,6 +721,17 @@ export function createMenuController({
         reason: btn ? 'disabled' : 'not-found'
       });
       return Object.freeze({ activated: false, reason: btn ? 'disabled' : 'not-found', buttonId });
+    }
+
+    if (btn.action === 'reset-campaign') {
+      resolveEvents(ctxOverride)?.emit('menu:buttonActivated', {
+        screen,
+        buttonId: btn.id,
+        action: btn.action,
+        levelNumber: null
+      });
+      openResetCampaignConfirm(ctxOverride);
+      return Object.freeze({ activated: true, confirmResetOpen: true });
     }
 
     if (btn.action === 'start-campaign') {
@@ -574,10 +816,95 @@ export function createMenuController({
     return activateButton(selectedButtonId, ctxOverride);
   }
 
+  function handleConfirmDialogInput(ctx, layout) {
+    const input = ctx?.input;
+    const confirmLayout = layout.confirmDialog;
+    if (!input || !confirmLayout) {
+      syncSlice(ctx);
+      return 'menu-confirm-active';
+    }
+
+    if (input.wasKeyPressed?.('Escape')) {
+      cancelResetCampaignConfirm(ctx);
+      return 'menu-confirm-canceled';
+    }
+
+    let keyboardMoved = false;
+    if (
+      input.wasKeyPressed?.('ArrowLeft') ||
+      input.wasKeyPressed?.('KeyA') ||
+      input.wasKeyPressed?.('ArrowUp') ||
+      input.wasKeyPressed?.('KeyW') ||
+      input.wasKeyPressed?.('ArrowRight') ||
+      input.wasKeyPressed?.('KeyD') ||
+      input.wasKeyPressed?.('ArrowDown') ||
+      input.wasKeyPressed?.('KeyS')
+    ) {
+      confirmHoveredButtonId = null;
+      const prevConfirmId = confirmSelectedButtonId;
+      confirmSelectedButtonId =
+        confirmSelectedButtonId === MENU_CONFIRM_BUTTON_IDS.CANCEL
+          ? MENU_CONFIRM_BUTTON_IDS.CONFIRM
+          : MENU_CONFIRM_BUTTON_IDS.CANCEL;
+      keyboardMoved = true;
+      if (prevConfirmId !== confirmSelectedButtonId) {
+        resolveEvents(ctx)?.emit('menu:selectionChanged', {
+          screen,
+          previousButtonId: prevConfirmId,
+          buttonId: confirmSelectedButtonId
+        });
+      }
+    }
+
+    if (input.wasKeyPressed?.('Enter') || input.wasKeyPressed?.('Space')) {
+      const targetId = confirmSelectedButtonId ?? MENU_CONFIRM_BUTTON_IDS.CANCEL;
+      const outcome = activateButton(targetId, ctx);
+      return outcome?.campaignReset ? 'menu-campaign-reset' : 'menu-confirm-canceled';
+    }
+
+    const pointer = input.getPointer?.();
+    const pointerInside = Boolean(pointer?.inside);
+    const pointerPressed = Boolean(input.wasPointerPressed?.(0));
+    const pointerMoved =
+      pointerInside && (pointer.x !== lastPointerX || pointer.y !== lastPointerY);
+    lastPointerX = pointerInside ? pointer.x : null;
+    lastPointerY = pointerInside ? pointer.y : null;
+
+    const hitConfirm = pointerInside
+      ? hitTestResetCampaignConfirmButton(pointer.x, pointer.y, confirmLayout)
+      : null;
+    if (!pointerInside) {
+      confirmHoveredButtonId = null;
+    } else if (!keyboardMoved && (pointerMoved || pointerPressed)) {
+      confirmHoveredButtonId = hitConfirm ? hitConfirm.id : null;
+      if (hitConfirm) {
+        confirmSelectedButtonId = hitConfirm.id;
+      }
+    }
+
+    if (pointerPressed) {
+      if (hitConfirm) {
+        const outcome = activateButton(hitConfirm.id, ctx);
+        return outcome?.campaignReset ? 'menu-campaign-reset' : 'menu-confirm-canceled';
+      }
+      // Swallow backdrop clicks so nothing behind the confirmation modal triggers.
+      syncSlice(ctx);
+      return 'menu-confirm-blocked';
+    }
+
+    syncSlice(ctx);
+    return 'menu-confirm-active';
+  }
+
   function handleMenuInput(ctx) {
     lastContext = ctx ?? null;
     const input = ctx?.input;
     const layout = getLayout(ctx);
+
+    if (confirmResetOpen) {
+      return handleConfirmDialogInput(ctx, layout);
+    }
+
     ensureValidSelection(layout);
 
     if (input) {
@@ -647,6 +974,9 @@ export function createMenuController({
   }
 
   function reset(ctxOverride = lastContext) {
+    confirmResetOpen = false;
+    confirmHoveredButtonId = null;
+    confirmSelectedButtonId = MENU_CONFIRM_BUTTON_IDS.CANCEL;
     hoveredButtonId = null;
     lastPointerX = null;
     lastPointerY = null;
@@ -662,6 +992,9 @@ export function createMenuController({
     openTitle: (ctxOverride) => openScreen(MENU_SCREENS.TITLE, ctxOverride),
     openLevelSelect: (ctxOverride) => openScreen(MENU_SCREENS.LEVEL_SELECT, ctxOverride),
     openControls: (ctxOverride) => openScreen(MENU_SCREENS.CONTROLS, ctxOverride),
+    openResetCampaignConfirm,
+    cancelResetCampaignConfirm,
+    confirmResetCampaign,
     selectNext: (ctxOverride) => moveSelection(1, ctxOverride),
     selectPrevious: (ctxOverride) => moveSelection(-1, ctxOverride),
     activateSelected,
@@ -776,21 +1109,44 @@ function drawAccentDivider(ctx, x1, x2, y, palette) {
 
 function drawActionButton(ctx, btn, { highlighted, palette }) {
   const fontFamily = palette.ui.fontFamily;
+  const isDanger = btn.variant === 'danger';
+  const fillColor = isDanger
+    ? highlighted
+      ? 'rgba(72, 22, 24, 0.96)'
+      : 'rgba(38, 16, 19, 0.95)'
+    : highlighted
+      ? 'rgba(16, 42, 58, 0.96)'
+      : 'rgba(17, 24, 33, 0.95)';
+  const borderColor = isDanger
+    ? highlighted
+      ? '#e86f5c'
+      : '#9e453b'
+    : highlighted
+      ? palette.water.cyanGlow
+      : palette.metal.brass;
+  const innerColor = isDanger
+    ? highlighted
+      ? 'rgba(232, 111, 92, 0.45)'
+      : 'rgba(158, 69, 59, 0.35)'
+    : highlighted
+      ? palette.ui.panelInnerCyan
+      : palette.ui.panelInnerBrass;
+
   drawIndustrialPanel(ctx, {
     x: btn.x,
     y: btn.y,
     width: btn.width,
     height: btn.height,
     radius: 5,
-    fillColor: highlighted ? 'rgba(16, 42, 58, 0.96)' : 'rgba(17, 24, 33, 0.95)',
-    borderColor: highlighted ? palette.water.cyanGlow : palette.metal.brass,
+    fillColor,
+    borderColor,
     borderWidth: highlighted ? 1.8 : 1.3,
-    innerColor: highlighted ? palette.ui.panelInnerCyan : palette.ui.panelInnerBrass,
+    innerColor,
     innerInset: 2
   });
 
   if (highlighted) {
-    ctx.fillStyle = palette.water.cyanGlow;
+    ctx.fillStyle = isDanger ? '#f28b78' : palette.water.cyanGlow;
     ctx.beginPath();
     ctx.arc(btn.x + 14, btn.y + btn.height * 0.5, 2.7, 0, Math.PI * 2);
     ctx.fill();
@@ -801,16 +1157,98 @@ function drawActionButton(ctx, btn, { highlighted, palette }) {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.font = `700 12.5px ${fontFamily}`;
-    ctx.fillStyle = highlighted ? '#effcff' : palette.ui.parchment;
+    ctx.fillStyle = highlighted ? '#effcff' : isDanger ? '#f3d8cf' : palette.ui.parchment;
     ctx.fillText(btn.label, btn.x + 26, centerY);
 
     const rightLabel = btn.hint ?? btn.shortcut ?? '';
     if (rightLabel) {
       ctx.textAlign = 'right';
       ctx.font = `600 10px ${fontFamily}`;
-      ctx.fillStyle = highlighted ? palette.water.cyanGlow : palette.metal.brassBright;
+      ctx.fillStyle = isDanger
+        ? highlighted
+          ? '#f8afa2'
+          : '#d27a6d'
+        : highlighted
+          ? palette.water.cyanGlow
+          : palette.metal.brassBright;
       ctx.fillText(rightLabel, btn.x + btn.width - 14, centerY);
     }
+  }
+}
+
+function wrapModalLines(ctx, text, maxWidth) {
+  const words = String(text ?? '').split(/\s+/).filter(Boolean);
+  if (words.length === 0) {
+    return [];
+  }
+  const measure = (s) =>
+    typeof ctx.measureText === 'function' ? ctx.measureText(s).width : s.length * 6.5;
+
+  const lines = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i += 1) {
+    const candidate = `${current} ${words[i]}`;
+    if (measure(candidate) <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = words[i];
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
+function drawResetCampaignConfirmDialog(ctx, confirmDialog, { activeButtonId, palette }) {
+  const { canvasWidth, canvasHeight, panel, title, message, buttons } = confirmDialog;
+  const fontFamily = palette.ui.fontFamily;
+
+  ctx.fillStyle = 'rgba(4, 6, 10, 0.78)';
+  ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+  drawIndustrialPanel(ctx, {
+    x: panel.x,
+    y: panel.y,
+    width: panel.width,
+    height: panel.height,
+    radius: 8,
+    fillColor: 'rgba(13, 15, 21, 0.98)',
+    borderColor: '#b94e40',
+    borderWidth: 2,
+    innerColor: 'rgba(185, 78, 64, 0.4)',
+    innerInset: 3.5
+  });
+  drawCornerBolts(ctx, panel, '#9e453b');
+
+  if (typeof ctx.fillText === 'function') {
+    const cx = panel.x + panel.width * 0.5;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 17px ${fontFamily}`;
+    ctx.fillStyle = '#f28b78';
+    ctx.fillText(title, cx, confirmDialog.titleY);
+
+    ctx.strokeStyle = 'rgba(158, 69, 59, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(panel.x + 28, confirmDialog.dividerY);
+    ctx.lineTo(panel.x + panel.width - 28, confirmDialog.dividerY);
+    ctx.stroke();
+
+    ctx.font = `500 12px ${fontFamily}`;
+    ctx.fillStyle = palette.ui.parchment;
+    const lines = wrapModalLines(ctx, message, confirmDialog.messageMaxWidth);
+    for (let i = 0; i < lines.length; i += 1) {
+      ctx.fillText(lines[i], cx, confirmDialog.messageY + i * confirmDialog.messageLineHeight);
+    }
+  }
+
+  for (let i = 0; i < buttons.length; i += 1) {
+    const btn = buttons[i];
+    drawActionButton(ctx, btn, {
+      highlighted: btn.id === activeButtonId,
+      palette
+    });
   }
 }
 
@@ -922,10 +1360,11 @@ export function createMenuOverlayLayer() {
         totalLevels: menu.totalLevels ?? GAME_CONFIG.totalLevels,
         completedLevels: (menu.levels ?? []).filter((l) => l.completed).map((l) => l.number)
       },
+      confirmResetOpen: Boolean(menu.confirmResetOpen),
       canvasWidth: canvasW,
       canvasHeight: canvasH
     });
-    const { panel, buttons, progress } = layout;
+    const { panel, buttons, progress, confirmDialog } = layout;
     const activeHighlightId = menu.hoveredButtonId ?? menu.selectedButtonId ?? null;
     const fontFamily = palette.ui.fontFamily;
 
@@ -1088,6 +1527,14 @@ export function createMenuOverlayLayer() {
         ctx,
         audio,
         layout: getMenuAudioHudLayout(config),
+        palette
+      });
+    }
+
+    if (confirmDialog) {
+      const activeConfirmId = menu.confirmHoveredButtonId ?? menu.confirmSelectedButtonId ?? null;
+      drawResetCampaignConfirmDialog(ctx, confirmDialog, {
+        activeButtonId: activeConfirmId,
         palette
       });
     }

@@ -553,6 +553,12 @@ export function createUiAudioController({
     playCampaignCompletionCue();
   }
 
+  function onProgressionReset(payload) {
+    const resetUnlocked = payload?.snapshot?.unlockedLevel;
+    highestKnownUnlockedLevel = Number.isInteger(resetUnlocked) ? resetUnlocked : 1;
+    resetPuzzleCycleTracking();
+  }
+
   function handleLifecycleEvent(eventName) {
     if (destroyed) {
       return;
@@ -642,7 +648,8 @@ export function createUiAudioController({
       events.on('puzzle:objectiveReverted', playObjectiveRevertedCue),
       events.on('puzzle:failed', playFailureCue),
       events.on('progression:levelUnlocked', onLevelUnlocked),
-      events.on('progression:campaignCompleted', onCampaignCompleted)
+      events.on('progression:campaignCompleted', onCampaignCompleted),
+      events.on('progression:reset', onProgressionReset)
     ];
 
     unbindBusListeners = () => {

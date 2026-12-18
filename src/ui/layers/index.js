@@ -64,13 +64,17 @@ import {
 } from './terminalOverlays.js';
 import {
   MENU_BUTTON_IDS,
+  MENU_CONFIRM_BUTTON_IDS,
   MENU_CONTROL_ENTRIES,
   MENU_LEVEL_STATUS,
   MENU_SCREENS,
+  RESET_CAMPAIGN_DIALOG_COPY,
   createMenuController,
   createMenuOverlayLayer,
   getMenuOverlayLayout,
+  getResetCampaignConfirmLayout,
   hitTestMenuOverlayButton,
+  hitTestResetCampaignConfirmButton,
   levelButtonId
 } from './menuOverlay.js';
 
@@ -126,13 +130,17 @@ export {
   isPuzzleTerminalState,
   resolveTerminalOverlayContext,
   MENU_BUTTON_IDS,
+  MENU_CONFIRM_BUTTON_IDS,
   MENU_CONTROL_ENTRIES,
   MENU_LEVEL_STATUS,
   MENU_SCREENS,
+  RESET_CAMPAIGN_DIALOG_COPY,
   createMenuController,
   createMenuOverlayLayer,
   getMenuOverlayLayout,
+  getResetCampaignConfirmLayout,
   hitTestMenuOverlayButton,
+  hitTestResetCampaignConfirmButton,
   levelButtonId
 };
 
